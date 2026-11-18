@@ -36,6 +36,8 @@ from .data_loader import (
     resolve_live_dataset,
 )
 from .diagnostics import register_gauge
+from .elicit import display_name, gate_parameters, is_elicit, summary_attrs
+from .elicit import metadata_sections as elicit_metadata_sections
 from .json_utils import sanitize_for_json
 from .logger import logger
 
@@ -926,7 +928,7 @@ def _datatree_folder_node(
     by_path: dict[str, Dict[str, object]] = {"/": root}
     for node in nodes:
         node_path = str(node.get("path") or "/")
-        node_name = str(node.get("name") or Path(node_path).name or "node")
+        node_name = display_name(node.get("name") or Path(node_path).name or "node")
         has_dataset = bool(node.get("has_dataset"))
         if node_path == "/":
             folder = root
@@ -1227,6 +1229,9 @@ def build_attrs_payload(data: xr.Dataset) -> Dict:
         deps = [str(col) for col in tabular_columns]
 
     attr_json: dict = {}
+    elicit_summary = summary_attrs(metadata) if is_elicit(metadata) else {}
+    if elicit_summary:
+        metadata = {**metadata, **elicit_summary}
     for key in ATTR_KEYS:
         value = metadata.get(key, "N/A")
         attr_json[key] = (
@@ -1243,6 +1248,8 @@ def build_attrs_payload(data: xr.Dataset) -> Dict:
         value = metadata.get(key)
         if isinstance(value, (str, int, float, bool)):
             attr_json[key] = value
+    if "duration" in elicit_summary:
+        attr_json["duration"] = elicit_summary["duration"]
     if metadata.get("guid") and "qimchi_qcodes_records" in metadata:
         attr_json["records"] = metadata["qimchi_qcodes_records"]
 
@@ -1327,7 +1334,9 @@ def _metadata_sections(data: xr.Dataset) -> Dict:
     is_qcodes = bool(metadata.get("guid")) and any(
         key in metadata for key in ("run_id", "ds_name", "qcodes_db_path")
     )
-    if is_qcodes:
+    if is_elicit(metadata):
+        meta_dict = elicit_metadata_sections(metadata, INTERNAL_META_KEYS)
+    elif is_qcodes:
         run_info = {
             label: metadata[attr]
             for label, attr in QCODES_SUMMARY_KEYS
@@ -1411,6 +1420,8 @@ def _pinned_parameters(data: xr.Dataset, names: list[str]) -> Dict:
         snapshot = _expand_json_string(snapshot)
     if not isinstance(snapshot, dict):
         snapshot = {}
+    if is_elicit(data.attrs):
+        snapshot = {**gate_parameters(data.attrs), **snapshot}
 
     parameters = []
     for name in names:

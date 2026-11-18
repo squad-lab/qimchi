@@ -17,6 +17,7 @@ from plotly.express.colors import named_colorscales
 from xarray import Dataset
 
 # Local imports
+from .elicit import display_name
 from .logger import logger
 from .units import (
     axes_layout_meta,
@@ -113,7 +114,7 @@ def _source_title(meta: dict) -> tuple[str, str]:
         store, node = path.split("#dt_path=", 1)
         source = Path(store)
         if node.strip("/"):
-            return node.strip("/"), source.name
+            return display_name(node.strip("/")), source.name
         return source.name, source.parent.name
     if path:
         source = Path(path)

@@ -45,3 +45,36 @@ test("pins a Qanary parameter to a floating window", async ({ page }) => {
   await page.getByRole("button", { name: "Unpin dmm_v1" }).first().click();
   await expect(pinnedWindow).toHaveCount(0);
 });
+
+test("pins an Elicit gate and shows the measurement's code as written", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await mockLiveHeatmapApi(page);
+  await page.route("**/load-meta/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/load-meta/parameters/") {
+      const { names } = route.request().postDataJSON() as { names: string[] };
+      await route.fulfill({
+        json: { parameters: names.map((name) => ({ name, label: name, display: "300 mV" })) },
+      });
+    } else {
+      await route.fulfill({
+        json: {
+          Measurement: { Name: "LP_Pinchoff", Duration: "0:01:44" },
+          Gates: { LP: { value: 0.3, unit: "V", label: "LP" } },
+          Code: "#%%\nPinchOff_Sweep([LP], L_read)",
+        },
+      });
+    }
+  });
+  await openLiveHeatmap(page);
+
+  await page.getByRole("button", { name: "Metadata" }).click();
+  const code = page.getByText("PinchOff_Sweep([LP], L_read)", { exact: false });
+  await expect(code).toHaveText("#%%\nPinchOff_Sweep([LP], L_read)");
+  await expect(code).toHaveCSS("white-space", "pre-wrap");
+
+  await page.getByText('"LP"', { exact: true }).hover();
+  await page.getByRole("button", { name: "Pin LP" }).click();
+  const pinnedWindow = page.getByRole("dialog", { name: "Pinned parameters" });
+  await expect(pinnedWindow.getByLabel("LP value")).toHaveText("300 mV");
+});

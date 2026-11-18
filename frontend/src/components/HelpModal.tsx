@@ -564,12 +564,25 @@ const MetadataHelp = memo(() => (
         <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-sm">
           <h4 className="font-semibold text-gray-800 mb-1 flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+            Elicit Measurements
+          </h4>
+          <p className="text-xs leading-relaxed">
+            Measurement shows the name, save date, and duration. Gates lists each gate&apos;s
+            voltage when the file was saved. Code contains the notebook cell that ran the
+            measurement; Instruments and Pulse Program describe the setup. Point times are shown as
+            seconds since the first point.
+          </p>
+        </div>
+
+        <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-sm">
+          <h4 className="font-semibold text-gray-800 mb-1 flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
             Pinned Parameters
           </h4>
           <p className="text-xs leading-relaxed">
-            In a Qanary Parameters Snapshot, hover over a parameter and click its pin. Pinned values
-            appear in a movable window and update when you use Next or Prev. Unpin them there or in
-            Metadata.
+            In a Qanary Parameters Snapshot or Elicit&apos;s Gates, hover over a parameter and click
+            its pin. Pinned values appear in a movable window and update when you use Next or Prev.
+            Unpin them there or in Metadata.
           </p>
         </div>
 

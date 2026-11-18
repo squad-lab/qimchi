@@ -38,6 +38,7 @@ from qimchi_connect import registry as live_db
 # Local imports
 from . import background
 from .diagnostics import register_gauge
+from .elicit import decode_dataset as decode_elicit_dataset
 from .logger import logger
 from .qcodes_layout import qcodes_run_to_xarray
 
@@ -425,11 +426,15 @@ def split_complex_variables(dataset: xr.Dataset) -> xr.Dataset:
     return split
 
 
-def _with_real_parts(loaded: LoadedData) -> LoadedData:
+def _prepared(loaded: LoadedData) -> LoadedData:
     if loaded.kind != "dataset":
         return loaded
-    split = split_complex_variables(loaded.obj)
-    return loaded if split is loaded.obj else replace(loaded, obj=split)
+    # A live measurement's arrays may be shared with the rows held for its next
+    # refresh, or with other plots polling it at the same time.
+    in_place = not loaded.source_ref.startswith(MEMORY_PROTOCOL)
+    decoded = decode_elicit_dataset(loaded.obj, in_place=in_place)
+    dataset = split_complex_variables(decoded)
+    return loaded if dataset is loaded.obj else replace(loaded, obj=dataset)
 
 
 def _load_xarray_dataset(path: Path, fmt: str) -> xr.Dataset:
@@ -2165,12 +2170,12 @@ def resolve_to_disk_path(ref: str) -> str:
 
 def load_data_sync(ref: str) -> LoadedData:
     provider = _select_provider(ref)
-    return _with_real_parts(provider.load_sync(ref))
+    return _prepared(provider.load_sync(ref))
 
 
 async def load_data_async(ref: str) -> LoadedData:
     provider = _select_provider(ref)
-    return _with_real_parts(await provider.load_async(ref))
+    return _prepared(await provider.load_async(ref))
 
 
 def load_dataset_sync(ref: str) -> xr.Dataset:
