@@ -793,7 +793,7 @@ const ViewerHelp = memo(() => (
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
             When a filter changes a heat map&apos;s values, such as a derivative, its hover label
-            shows the new quantity and unit, matching the colour bar
+            shows the new quantity and unit, matching the color bar
           </span>
         </li>
       </ul>

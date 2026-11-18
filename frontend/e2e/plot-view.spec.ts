@@ -231,7 +231,7 @@ test("a filter result still in flight when Reset is pressed is discarded", async
   }
 });
 
-test("names filters and labels the colour range in the data's units", async ({ page }) => {
+test("names filters and labels the color range in the data's units", async ({ page }) => {
   const state = await mockLiveHeatmapApi(page);
   state.transformResult = liveHeatmap.early;
   // Live refreshes of the filtered plot must show the same data.
