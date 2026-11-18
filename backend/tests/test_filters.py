@@ -514,7 +514,6 @@ def test_polynomial_fit_preserves_latex_title_from_prior_derivative(line_figure)
     [
         ("savgol", {"window": 3, "polyorder": 1}),
         ("sma", {"window": 2}),
-        ("normalize", {"axis": "y"}),
         ("log_scale", {}),
         ("bg_corr_constant", {"points": [{"x": 0, "y": 1}]}),
     ],
@@ -545,7 +544,6 @@ def test_data_filters_preserve_latex_title_from_prior_derivative(
     ("filter_name", "options"),
     [
         ("flip", {}),
-        ("normalize", {"axis": "z"}),
         ("bg_corr_constant", {"points": [{"z": 1}]}),
     ],
 )
@@ -569,6 +567,96 @@ def test_heatmap_data_filters_preserve_compact_derivative_title(
         result["layout"]["meta"]["qimchi_units"]["z"]["title_template"]["compact"]
         is True
     )
+
+
+def _colorbar_title(figure):
+    return next(
+        annotation["text"]
+        for annotation in figure["layout"]["annotations"]
+        if annotation["name"] == "qimchi-colorbar-title"
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "note"), [("max", "normalized"), ("zscore", "z-score")]
+)
+def test_normalize_titles_its_unitless_result(line_figure, method, note):
+    result, _warnings = filters.apply_filters(
+        ["normalize"], {"normalize": {"method": method}}, line_figure, 1
+    )
+
+    assert result["layout"]["yaxis"]["title"]["text"] == f"Current, {note}"
+
+
+def test_normalize_keeps_a_derivative_title_without_its_unit(line_figure):
+    result, _warnings = filters.apply_filters(
+        ["diff", "normalize"],
+        {"diff": {}, "normalize": {"method": "zscore"}},
+        line_figure,
+        1,
+    )
+
+    assert result["layout"]["yaxis"]["title"]["text"] == (
+        r"$\frac{\mathrm{d}\,\mathrm{Current}}"
+        r"{\mathrm{d}\,\mathrm{Gate}},\ \text{z-score}$"
+    )
+    assert (
+        result["layout"]["meta"]["qimchi_units"]["y"]["title_template"]["kind"]
+        == "derivative"
+    )
+
+
+def test_normalize_keeps_a_compact_derivative_title(heat_figure):
+    result, _warnings = filters.apply_filters(
+        ["diff_x", "normalize"],
+        {"diff_x": {}, "normalize": {"axis": "z"}},
+        heat_figure,
+        2,
+    )
+
+    assert (
+        _colorbar_title(result)
+        == r"$\frac{\mathrm{d}z}{\mathrm{d}y},\ \text{normalized}$"
+    )
+
+
+def test_line_z_score_has_zero_mean_and_unit_spread(line_figure):
+    result, _warnings = filters.apply_filters(
+        ["normalize"], {"normalize": {"method": "zscore"}}, line_figure, 1
+    )
+
+    y = _axis(result, "y")
+    np.testing.assert_allclose([y.mean(), y.std()], [0, 1], atol=1e-12)
+
+
+@pytest.mark.parametrize(("axis", "over"), [("z", None), ("x", 0), ("y", 1)])
+def test_heatmap_z_score_by_map_column_or_row(heat_figure, axis, over):
+    result, _warnings = filters.apply_filters(
+        ["normalize"],
+        {"normalize": {"method": "zscore", "axis": axis}},
+        heat_figure,
+        2,
+    )
+
+    z = _axis(result, "z").reshape(3, 3)
+    np.testing.assert_allclose(z.mean(axis=over), 0, atol=1e-12)
+    np.testing.assert_allclose(z.std(axis=over), 1, atol=1e-12)
+    assert _colorbar_title(result) == "Z, z-score"
+
+
+def test_z_score_of_a_constant_row_is_empty_not_an_error(heat_figure):
+    heat_figure["data"][0]["z"][0] = [5.0, 5.0, 5.0]
+    result, warnings = filters.apply_filters(
+        ["normalize"],
+        {"normalize": {"method": "zscore", "axis": "y"}},
+        heat_figure,
+        2,
+    )
+
+    z = _axis(result, "z").reshape(3, 3)
+    assert np.isnan(z[0]).all()
+    assert np.isfinite(z[1:]).all()
+    assert warnings == []
 
 
 def test_heatmap_x_derivative_uses_dz_over_dx(heat_figure):

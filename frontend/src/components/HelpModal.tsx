@@ -845,9 +845,20 @@ const ViewerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            <strong>Sliders:</strong> When a plotted variable varies over more dimensions than the
-            plot shows, Filters has a slider for each of the others. Dimensions labelled with text
-            step through their labels
+            <strong>Sliders:</strong> When a variable has dimensions that are not plotted, Filters
+            shows a slider for each one. Text-labelled dimensions step through their labels. A
+            slider can select one value or reduce the dimension by its mean or sample standard
+            deviation, for example to average repeated sweeps. The axis title describes the result,
+            such as &ldquo;Current, mean over repetition&rdquo;
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Normalize:</strong> Divide by the largest magnitude, or choose Z-score to
+            subtract the mean and divide by the standard deviation. On a heat map, either method can
+            apply to the whole map or separately to each row or column. The result has no unit, so
+            the axis title uses &ldquo;normalized&rdquo; or &ldquo;z-score&rdquo;
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
