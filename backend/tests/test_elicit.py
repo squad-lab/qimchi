@@ -291,3 +291,42 @@ def test_an_ended_live_measurement_opens_its_group_in_the_saved_file(
     assert loaded.obj.attrs["elicit_md"]["gate"]["LP"]["data"] == 0.3
 
 
+def test_live_point_times_stay_right_as_new_rows_arrive(monkeypatch):
+    """Decoding must not modify rows retained for the next refresh."""
+    x = "x^SPCHSH^offset"
+
+    def snapshot(written, rows_from=0):
+        dataset = _sweep()
+        dataset["I"][written:] = np.nan
+        dataset["I^SPCHSH^time"][written:] = np.nan
+        dataset.attrs.update(_root_attrs("pinch off"))
+        if rows_from:
+            dataset = dataset.isel({x: slice(rows_from, written)})
+        dataset.encoding["qimchi_connect_rows"] = {
+            "append_dim": x,
+            "rows_from": rows_from,
+            "rows_written": written,
+            "rows_total": 5,
+        }
+        return dataset
+
+    responses = iter([snapshot(2), snapshot(4, rows_from=1)])
+    monkeypatch.setattr(data_loader, "_LIVE_ACCUM", {})
+    monkeypatch.setattr(
+        data_loader.live_client,
+        "open_live_measurement_sync",
+        lambda *_args, **_kwargs: next(responses),
+    )
+    monkeypatch.setattr(
+        data_loader,
+        "resolve_live_dataset",
+        lambda _m: {"ws_url": "ws://localhost:1", "live_status": True},
+    )
+
+    first = data_loader.load_dataset_sync("memory://pinch off")
+    second = data_loader.load_dataset_sync("memory://pinch off")
+
+    np.testing.assert_array_equal(first["I time"].values[:2], [0.0, 1.0])
+    np.testing.assert_array_equal(second["I time"].values[:4], [0.0, 1.0, 2.0, 3.0])
+    held = data_loader._LIVE_ACCUM["pinch off"]["dataset"]
+    assert held["I^SPCHSH^time"].values[0] == START
