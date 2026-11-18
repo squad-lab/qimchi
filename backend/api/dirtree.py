@@ -134,19 +134,20 @@ def _close_dataset(dataset) -> None:
 
 
 def _iso_from_mtime(mtime: float) -> str:
-    """Format an already-read mtime as an ISO string, avoiding a second stat."""
-    import datetime
+    """Format an already-read mtime as an ISO string in UTC, avoiding a second stat."""
+    return datetime.fromtimestamp(mtime, timezone.utc).isoformat()
 
-    return datetime.datetime.fromtimestamp(mtime).isoformat()
+
+def _parse_timestamp(value: str) -> datetime:
+    """Parse an ISO timestamp, treating a missing offset as local time."""
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.astimezone()
 
 
 def _get_file_timestamp(path: Path) -> str:
-    """Return a path's modification time as an ISO string."""
+    """Return a path's modification time as an ISO string in UTC."""
     try:
-        import datetime
-
-        timestamp = path.stat().st_mtime
-        return datetime.datetime.fromtimestamp(timestamp).isoformat()
+        return _iso_from_mtime(path.stat().st_mtime)
 
     except (OSError, IOError):
         logger.error(f"_get_file_timestamp | Failed to stat path for timestamp: {path}")
@@ -639,9 +640,9 @@ def _memory_dataset_node(
             raw_ts = dataset.attrs.get("Timestamp")
             if isinstance(raw_ts, str):
                 try:
-                    dt = datetime.fromisoformat(raw_ts)
+                    dt = _parse_timestamp(raw_ts)
                 except ValueError:
-                    dt = datetime.utcnow()
+                    dt = datetime.now(timezone.utc)
                 timestamp_iso = dt.isoformat()
                 last_modified = dt.timestamp()
             elif raw_ts is not None:
@@ -656,7 +657,7 @@ def _memory_dataset_node(
     # Fallback to started_at from database
     if timestamp_iso is None and started_at:
         try:
-            dt = datetime.fromisoformat(started_at)
+            dt = _parse_timestamp(started_at)
             timestamp_iso = dt.isoformat()
             last_modified = dt.timestamp()
         except ValueError:
@@ -664,7 +665,7 @@ def _memory_dataset_node(
 
     # Final fallback to current time
     if timestamp_iso is None:
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         timestamp_iso = now.isoformat()
         last_modified = now.timestamp()
 
@@ -728,7 +729,7 @@ def _build_memory_tree(path_str: str) -> Dict[str, object]:
             node = _memory_dataset_node(measurement_id, entry)
             if node:
                 children.append(node)
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         return {
             "id": "folder-memory-root",
             "name": "Live Measurements",
@@ -770,6 +771,14 @@ def qcodes_run_day(run_timestamp) -> str:
         return "Unknown Date"
 
 
+def _qcodes_run_started(run: dict[str, object], fallback: str) -> str:
+    """Return the QCoDeS run's start time as an ISO string in UTC."""
+    try:
+        return _iso_from_mtime(float(run["run_timestamp"]))
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return fallback
+
+
 def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
     """Build a virtual tree of QCoDeS runs grouped by date."""
     if not db_path.exists() or not db_path.is_file():
@@ -797,7 +806,7 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
             "path": run_ref,
             "type": "file",
             "size": db_path.stat().st_size,
-            "timestamp": timestamp,
+            "timestamp": _qcodes_run_started(run, timestamp),
             "tags": ["qcodes", "qcodes-run", "sqlite"],
             "lastModified": db_last_modified,
             "metadata": {
@@ -822,7 +831,7 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
                 "name": day_key,
                 "path": day_folder_path,
                 "type": "folder",
-                "timestamp": timestamp,
+                "timestamp": max(str(run["timestamp"]) for run in day_runs),
                 "tags": ["qcodes", "qcodes-date", "sqlite"],
                 "children": day_runs,
             }

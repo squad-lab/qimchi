@@ -90,7 +90,8 @@ const ExplorerHelp = memo(() => (
             <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
             <span>
               The modified date appears when Explorer is wide enough, either in expanded view or
-              after you widen the sidebar
+              after you widen the sidebar. Times are in UTC unless you choose local time in
+              Settings; hover over one to see both
             </span>
           </li>
         </ul>
@@ -140,13 +141,14 @@ const ExplorerHelp = memo(() => (
       </div>
       <p className="text-xs text-gray-500">
         Qimchi recognises Quantify runs inside HDF5 datasets. They can also be streamed live with
-        Qimchi-Connect. Zarr, NetCDF and HDF5 files that keep their data in groups (xarray
-        DataTrees, such as Elicit&apos;s) get this icon and open like folders, with one entry per
-        group.
+        Qimchi-Connect. Zarr, NetCDF and HDF5 files that keep their data in several groups (xarray
+        DataTrees) get this icon and open like folders, with one entry per group. A file with a
+        single group is listed as one measurement.
       </p>
       <p className="text-xs text-gray-500 mt-2">
-        QCoDeS databases open as folders, with runs grouped by start date. Repeated sweeps can gain
-        a <span className="font-mono">repetition</span> axis; evenly stepped values recorded against
+        QCoDeS databases open as folders, with runs grouped by their UTC start date and shown with
+        the time they started. Repeated sweeps can gain a{" "}
+        <span className="font-mono">repetition</span> axis; evenly stepped values recorded against
         time can serve as plot axes. Downloaded runs and date groups are saved as NetCDF files, one
         per run; downloading the database itself saves the whole database.
       </p>
