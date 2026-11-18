@@ -7,6 +7,7 @@ The filters are adapted from the Qimchi Dash app.
 import asyncio
 import base64
 import math
+import warnings
 from copy import deepcopy
 
 import numpy as np
@@ -24,6 +25,7 @@ from .models import (
     TransformPlotResponse,
 )
 from .units import (
+    NORMALIZATION_NOTES,
     SCALE_QUANTITIES,
     TITLE_TEMPLATE_KEY,
     UNIT_META_KEY,
@@ -86,6 +88,7 @@ DEFAULT_SAVGOL_OPTS = {
 DEFAULT_SMA_WINDOW = 5
 
 DEFAULT_NORM_AXIS = "z"
+DEFAULT_NORM_METHOD = "max"
 
 DEFAULT_GC_OPTS = {
     "gamma": 2.0,  # skimage default is 1.0
@@ -840,13 +843,45 @@ class Normalize(Filter):
         super().__init__(figure, num_axes, options)
         # str: "x" or "y" or "z"
         self.axis = _safe_init(options, "axis", DEFAULT_NORM_AXIS)
+        # "max" divides by the largest magnitude; "zscore" standardizes.
+        self.method = _safe_init(options, "method", DEFAULT_NORM_METHOD)
+
+    def _normalized(self, values: np.ndarray, axis: int | None) -> np.ndarray:
+        """Normalize over the whole array, or separately along each row or column."""
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            # Rows that are all NaN, or constant, become NaN.
+            warnings.simplefilter("ignore", RuntimeWarning)
+            if self.method == "zscore":
+                mean = np.nanmean(values, axis=axis, keepdims=True)
+                spread = np.nanstd(values, axis=axis, keepdims=True)
+                return (values - mean) / spread
+            return values / np.nanmax(np.abs(values), axis=axis, keepdims=True)
+
+    def _set_definition(self, axis: str, definition: dict[str, str]) -> None:
+        """Replace the unit with the normalization method in the axis title."""
+        note = NORMALIZATION_NOTES.get(self.method, NORMALIZATION_NOTES["max"])
+        result = axis_definition(f"{definition['label']}, {note}")
+        template = axis_title_template_from_figure(self.new_fig, axis)
+        if template is not None and template.get("kind") == "derivative":
+            set_figure_derivative_axis_definition(
+                self.new_fig,
+                axis,
+                template.get("numerator_label", "Y"),
+                template.get("denominator_label", "X"),
+                result,
+                compact=bool(template.get("compact", False)),
+                compact_denominator=str(template.get("compact_denominator", "x")),
+            )
+            return
+        set_figure_axis_definition(self.new_fig, axis, result)
 
     def apply_1d(self):
         """
         Applies the normalization filter to a 1D plot.
 
         """
-        self.new_fig.data[0].y = self.y_axis / np.nanmax(np.abs(self.y_axis))
+        self.new_fig.data[0].y = self._normalized(self.y_axis, None)
+        self._set_definition("y", self.y_definition)
         self._update_title("Norm")
 
     def apply_2d(self):
@@ -856,25 +891,21 @@ class Normalize(Filter):
         """
         logger.debug(f"Normalizing 2D plot along axis `{self.axis}`.")
 
+        # z is [row, column] = [y, x], so x operates on columns and y on rows.
         match self.axis:
             case "z":
-                z_data = self.z_axis / np.nanmax(np.abs(self.z_axis))
-            # NOTE: [i, j] = [row, col] = [y, x]
+                z_data = self._normalized(self.z_axis, None)
             case "x":
-                # Normalize each column (along x-axis)
-                z_data = self.z_axis / np.nanmax(np.abs(self.z_axis), axis=0)
+                z_data = self._normalized(self.z_axis, 0)
             case "y":
-                # Normalize each row (along y-axis)
-                z_data = (
-                    self.z_axis
-                    / np.nanmax(np.abs(self.z_axis), axis=1)[..., np.newaxis]
-                )
+                z_data = self._normalized(self.z_axis, 1)
             case _:
                 err = f"Invalid value of `axis={self.axis}` for normalization."
                 logger.error(err)
+                raise ValueError(err)
 
-        # Update the figure
         self._hmap_update(z_data, fil=f"Norm({self.axis})")
+        self._set_definition("z", self.z_definition)
 
 
 class GammaCorrection(Filter):

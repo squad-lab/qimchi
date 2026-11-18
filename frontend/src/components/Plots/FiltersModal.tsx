@@ -166,7 +166,7 @@ const FILTER_DEFINITIONS = {
   normalize: {
     name: FILTER_LABELS.normalize,
     icon: SlidersHorizontal,
-    description: "Normalize data along specified axis",
+    description: "Divide by the largest magnitude or standardize to z-scores",
   },
   polyfit: {
     name: FILTER_LABELS.polyfit,
@@ -293,6 +293,7 @@ const DEFAULT_FILTER_OPTIONS = {
   normalize: {
     enabled: false,
     axis: "z",
+    method: "max",
   },
   gamma_corr: {
     enabled: false,
@@ -1744,24 +1745,59 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
                         </div>
                       )}
                       {/* Normalize options */}
-                      {activeTab === "normalize" && (
-                        <div>
-                          <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Normalize Axis
-                          </label>
-                          <select
-                            value={(filterConfig as Record<string, unknown>).axis as string}
-                            onChange={(e) => updateFilterSetting(activeTab, "axis", e.target.value)}
-                            className="w-full p-2 border border-gray-300 rounded"
-                            aria-label="Normalize axis"
-                            title="Normalize axis"
-                          >
-                            <option value="x">X-axis</option>
-                            <option value="y">Y-axis</option>
-                            <option value="z">Z-axis</option>
-                          </select>
-                        </div>
-                      )}
+                      {activeTab === "normalize" &&
+                        (() => {
+                          const options = filterConfig as Record<string, unknown>;
+                          const method = options.method === "zscore" ? "zscore" : "max";
+                          return (
+                            <>
+                              <div>
+                                <span className="block text-sm font-medium text-gray-700 mb-1">
+                                  Method
+                                </span>
+                                <Segmented
+                                  label="Normalize method"
+                                  value={method}
+                                  options={[
+                                    { value: "max", label: "Largest magnitude" },
+                                    { value: "zscore", label: "Z-score" },
+                                  ]}
+                                  onChange={(next) =>
+                                    updateFilterSetting(activeTab, "method", next)
+                                  }
+                                />
+                                <p className="mt-1.5 text-xs leading-relaxed text-gray-600">
+                                  {method === "zscore"
+                                    ? "Subtracts the mean and divides by the standard deviation, so the values are centred on 0 with a spread of 1. Use it to compare data with different offsets and gains."
+                                    : "Divides by the largest absolute value, so the values run from −1 to 1."}
+                                </p>
+                              </div>
+                              {plotType === "heatmap" && (
+                                <div>
+                                  <label
+                                    htmlFor="normalize-axis"
+                                    className="block text-sm font-medium text-gray-700 mb-1"
+                                  >
+                                    Normalize
+                                  </label>
+                                  <select
+                                    id="normalize-axis"
+                                    value={options.axis as string}
+                                    onChange={(e) =>
+                                      updateFilterSetting(activeTab, "axis", e.target.value)
+                                    }
+                                    className="w-full p-2 border border-gray-300 rounded"
+                                    title="What to normalize separately"
+                                  >
+                                    <option value="z">The whole map</option>
+                                    <option value="x">Each column separately</option>
+                                    <option value="y">Each row separately</option>
+                                  </select>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       {/* Gamma Correction options */}
                       {activeTab === "gamma_corr" && (
                         <>

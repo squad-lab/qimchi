@@ -535,6 +535,19 @@ def _split_scale_suffix(label: Any) -> tuple[str, str]:
     return clean_label, ""
 
 
+# Labels for the unitless result of each normalization method.
+NORMALIZATION_NOTES = {"max": "normalized", "zscore": "z-score"}
+
+
+def _derivative_note(label: Any) -> str:
+    """Typeset a normalization method appended to a derivative label."""
+    clean_label = sanitize_label(label, "")
+    for note in NORMALIZATION_NOTES.values():
+        if clean_label.endswith(f", {note}"):
+            return rf",\ \text{{{note}}}"
+    return ""
+
+
 def _axis_title_with_rendered_unit(label: Any, latex_unit: str) -> str:
     clean_label, suffix_latex = _split_scale_suffix(label)
 
@@ -734,6 +747,7 @@ def _derivative_title_with_rendered_unit(
         numerator_term = rf"\mathrm{{d}}\,\mathrm{{{numerator}}}"
         denominator_term = rf"\mathrm{{d}}\,\mathrm{{{denominator}}}"
     _, scale_suffix = _split_scale_suffix(result_label)
+    scale_suffix = scale_suffix or _derivative_note(result_label)
     unit_suffix = rf"\;\left({latex_unit}\right)" if latex_unit else ""
     return (
         rf"$\frac{{{numerator_term}}}{{{denominator_term}}}"

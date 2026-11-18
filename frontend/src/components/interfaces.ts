@@ -27,6 +27,7 @@ export interface FilterSettings {
   normalize?: {
     enabled: boolean;
     axis: string; // "x", "y", "z"
+    method?: "max" | "zscore";
   };
   gamma_corr?: {
     enabled: boolean;
