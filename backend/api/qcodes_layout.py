@@ -170,7 +170,7 @@ def _merge(parts: list[xr.Dataset]) -> xr.Dataset:
     return xr.merge(parts, compat="no_conflicts", join="outer", combine_attrs="drop")
 
 
-def _drop_length_one_axes(dataset: xr.Dataset) -> xr.Dataset:
+def drop_length_one_axes(dataset: xr.Dataset) -> xr.Dataset:
     single = [dim for dim, size in dataset.sizes.items() if size == 1]
     if single and len(single) < len(dataset.sizes):
         return dataset.squeeze(single)
@@ -322,7 +322,7 @@ def qcodes_run_to_xarray(run: Any) -> xr.Dataset:
         [n for n in readbacks if n in dataset.data_vars and dataset[n].ndim == 1]
     )
 
-    dataset = _drop_length_one_axes(dataset)
+    dataset = drop_length_one_axes(dataset)
     ramps = _ramps(dataset, specs, names.index)
     dataset = _ordered(dataset.set_coords(ramps), list(specs), ramps, names)
 

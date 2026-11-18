@@ -34,6 +34,7 @@ from .data_loader import (
     load_dataset_sync,
     normalize_memory_reference,
     resolve_live_dataset,
+    sole_data_group,
 )
 from .diagnostics import register_gauge
 from .elicit import display_name, gate_parameters, is_elicit, summary_attrs
@@ -543,22 +544,27 @@ def _build_directory_tree_zarr(path: str, max_depth: int = None) -> Dict:
                         (item_str, fingerprint, size, last_modified, datatree_json)
                     )
 
-            if datatree_nodes:
+            group = sole_data_group(datatree_nodes)
+            if datatree_nodes and group is None:
                 nodes[item_str] = _datatree_folder_node(
                     item, fmt, datatree_nodes, _iso_from_mtime(st.st_mtime)
                 )
                 continue
 
+            # Show a file with one group as a measurement named after the file.
+            node_ref = item_str if group is None else f"{item_str}#dt_path={group}"
             dataset_node = {
-                "id": f"file-{hash(item_str) % 100000}",
+                "id": f"file-{hash(node_ref) % 100000}",
                 "name": item.name,
-                "path": item_str,
+                "path": node_ref,
                 "type": "file",
                 "size": size,
                 "timestamp": _iso_from_mtime(st.st_mtime),
-                "tags": [fmt],
+                "tags": [fmt] if group is None else ["datatree-node", fmt],
                 "lastModified": last_modified,
             }
+            if group is not None:
+                dataset_node["metadata"] = {"dt_path": group}
             nodes[item_str] = dataset_node
         except Exception:
             continue

@@ -40,7 +40,7 @@ from . import background
 from .diagnostics import register_gauge
 from .elicit import decode_dataset as decode_elicit_dataset
 from .logger import logger
-from .qcodes_layout import qcodes_run_to_xarray
+from .qcodes_layout import drop_length_one_axes, qcodes_run_to_xarray
 
 MEMORY_PROTOCOL = "memory://"
 
@@ -1198,6 +1198,12 @@ def has_datatree_groups(path: str | Path, fmt: Optional[str] = None) -> bool:
     return False
 
 
+def sole_data_group(nodes: list[dict[str, Any]]) -> Optional[str]:
+    """Return the only group holding data, when the root holds none."""
+    groups = [str(n.get("path") or "/") for n in nodes if n.get("has_dataset")]
+    return groups[0] if len(groups) == 1 and groups[0] != "/" else None
+
+
 def _sole_datatree_group(dataset: xr.Dataset, path: Path, fmt: str) -> Optional[str]:
     """Return the only populated group when a DataTree root is empty.
 
@@ -1209,9 +1215,9 @@ def _sole_datatree_group(dataset: xr.Dataset, path: Path, fmt: str) -> Optional[
     """
     if dataset.data_vars or not has_datatree_groups(path, fmt):
         return None
-    groups = [n["path"] for n in list_datatree_nodes(path) if n["has_dataset"]]
-    if len(groups) == 1:
-        return f"{path}#dt_path={groups[0]}"
+    group = sole_data_group(list_datatree_nodes(path))
+    if group is not None:
+        return f"{path}#dt_path={group}"
     raise DatasetKindMismatchError(
         f"'{path.name}' keeps its data in groups (an xarray DataTree), so there "
         "is nothing to plot at its top level. Open it in the Explorer and "
@@ -1871,7 +1877,9 @@ class DataTreeProvider:
         fmt = _detect_filesystem_format(path)
         dtree = _open_xarray_datatree(path, fmt)
         try:
-            dataset = _extract_dataset_from_datatree(dtree, node_path).load()
+            dataset = drop_length_one_axes(
+                _extract_dataset_from_datatree(dtree, node_path)
+            ).load()
             _annotate_dataset(
                 dataset,
                 source_ref=ref,
