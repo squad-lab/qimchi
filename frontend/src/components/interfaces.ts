@@ -125,6 +125,9 @@ export interface PlotPersistentState {
   linecut_markers?: Record<string, PlotMarker[]>;
 }
 
+/** A reduction applied across a slider dimension instead of selecting one value. */
+export type SliderReduction = "mean" | "std";
+
 // Plot configuration used across hooks/components
 export interface SliderConfig {
   min: number;
@@ -133,6 +136,8 @@ export interface SliderConfig {
   value: number;
   /** Labels indexed by `value` when a dimension has no numeric coordinates. */
   labels?: string[];
+  /** Absent when the slider picks one value. */
+  mode?: SliderReduction;
 }
 
 /** Endpoints and optional sample count for a heat-map line cut. */

@@ -13,6 +13,7 @@ import {
 } from "../components/Plots/appearanceDefaults";
 import { isComposerCompatibleWithDataset, type DatasetLike } from "./datasetFieldSelectors";
 import { isMemoryPath } from "./datasetPaths";
+import { isSliderReduction, withSliderMode } from "./sliders";
 
 type PlotType = PlotConfiguration["plotType"];
 
@@ -153,9 +154,15 @@ const readPlot = (value: unknown): SavedPlot | null => {
     if (valid.length) plot.filters = valid;
   }
   if (isObject(sliders)) {
-    const valid = Object.entries(sliders).filter(
-      ([, slider]) => isObject(slider) && typeof slider.value === "number",
-    );
+    const valid = Object.entries(sliders)
+      .filter(([, slider]) => isObject(slider) && typeof slider.value === "number")
+      .map(([key, slider]) => {
+        const config = slider as unknown as SliderConfig;
+        return [
+          key,
+          withSliderMode(config, isSliderReduction(config.mode) ? config.mode : undefined),
+        ];
+      });
     if (valid.length) plot.sliders = Object.fromEntries(valid) as Record<string, SliderConfig>;
   }
   if (isObject(appearance)) plot.appearance = appearance;
