@@ -121,7 +121,7 @@ This list was generated on Windows. Some Python packages differ by platform, and
 | [PyYAML](https://github.com/yaml/pyyaml) | 6.0.3 | MIT License |
 | [pyzmq](https://github.com/zeromq/pyzmq) | 27.1.0 | BSD License |
 | [qcodes](https://github.com/microsoft/qcodes) | 0.59.0 | MIT |
-| [qimchi-connect](https://gitlab.com/squad-lab/qimchi-connect) | 0.2.0 | AGPL-3.0-or-later |
+| [qimchi-connect](https://gitlab.com/squad-lab/qimchi-connect) | 0.4.0 | AGPL-3.0-or-later |
 | [referencing](https://github.com/python-jsonschema/referencing) | 0.37.0 | MIT |
 | [rich](https://github.com/Textualize/rich) | 14.3.3 | MIT License |
 | [rich-toolkit](https://pypi.org/project/rich-toolkit/) | 0.19.7 | MIT |
@@ -20278,7 +20278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### qimchi-connect 0.2.0
+### qimchi-connect 0.4.0
 
 ```text
 GNU AFFERO GENERAL PUBLIC LICENSE
@@ -20912,8 +20912,8 @@ to attach them to the start of each source file to most effectively
 state the exclusion of warranty; and each file should have at least
 the "copyright" line and a pointer to where the full notice is found.
 
-    Qimchi Connect publishes live measurement data to Qimchi.
-    Copyright (C) 2026  SQUAD Lab
+    Qimchi-Connect publishes live measurement data to Qimchi.
+    Copyright (C) 2026  Forschungszentrum Jülich GmbH, PGI-11
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU Affero General Public License as published

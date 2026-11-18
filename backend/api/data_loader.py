@@ -1423,16 +1423,50 @@ def _note_ws_failure(measurement_id: str, info: Dict[str, Any], exc: Exception) 
         _WS_DISOWNED[measurement_id] = info.get("started_at")
 
 
-# Per-measurement snapshots used to fetch only newly completed rows.
-# Keep at most two because each entry contains the full measurement.
+# Full snapshots used to accumulate newly measured rows, ordered from least to
+# most recently used. Limits on their number and total size bound memory use.
 _LIVE_ACCUM: Dict[str, Dict[str, Any]] = {}
-_LIVE_ACCUM_MAX = 2
+_LIVE_ACCUM_MAX = 8
+_LIVE_ACCUM_MAX_BYTES = 512 * 1024 * 1024
+# A measurement fetched more recently than this is still being followed.
+_LIVE_ACCUM_IDLE = 10.0
+_LIVE_ACCUM_LOCK = threading.Lock()
 register_gauge("live buffers", lambda: len(_LIVE_ACCUM))
+register_gauge(
+    "live buffer MB",
+    lambda: round(sum(e["nbytes"] for e in list(_LIVE_ACCUM.values())) / 2**20),
+)
 
 
 def forget_live_rows(measurement_id: str) -> None:
     """Drop a measurement's accumulated rows."""
+    with _LIVE_ACCUM_LOCK:
+        _LIVE_ACCUM.pop(measurement_id, None)
+
+
+def _room_for_live_rows(measurement_id: str, nbytes: int) -> bool:
+    """
+    Evict idle snapshots until a snapshot of ``nbytes`` bytes fits.
+
+    Call this function while holding ``_LIVE_ACCUM_LOCK``.
+
+    """
     _LIVE_ACCUM.pop(measurement_id, None)
+    if nbytes > _LIVE_ACCUM_MAX_BYTES:
+        return False
+    held = sum(entry["nbytes"] for entry in _LIVE_ACCUM.values())
+    now = time.monotonic()
+    while _LIVE_ACCUM and (
+        len(_LIVE_ACCUM) >= _LIVE_ACCUM_MAX or held + nbytes > _LIVE_ACCUM_MAX_BYTES
+    ):
+        oldest_id, oldest = next(iter(_LIVE_ACCUM.items()))
+        # Evicting an active measurement would force both measurements to fetch
+        # complete snapshots on every refresh. Do not cache the newcomer instead.
+        if now - oldest["used"] < _LIVE_ACCUM_IDLE:
+            return False
+        del _LIVE_ACCUM[oldest_id]
+        held -= oldest["nbytes"]
+    return True
 
 
 def _remember_live_rows(
@@ -1440,19 +1474,27 @@ def _remember_live_rows(
 ) -> xr.Dataset:
     """Cache a full snapshot when its producer supports row requests."""
     rows = dataset.encoding.get("qimchi_connect_rows") or {}
-    if not rows.get("append_dim"):
-        forget_live_rows(measurement_id)
-        return dataset
+    nbytes = int(dataset.nbytes)
+    with _LIVE_ACCUM_LOCK:
+        if not rows.get("append_dim") or not _room_for_live_rows(
+            measurement_id, nbytes
+        ):
+            _LIVE_ACCUM.pop(measurement_id, None)
+            return dataset
 
-    while len(_LIVE_ACCUM) >= _LIVE_ACCUM_MAX and measurement_id not in _LIVE_ACCUM:
-        _LIVE_ACCUM.pop(next(iter(_LIVE_ACCUM)))
-    _LIVE_ACCUM[measurement_id] = {
-        "dataset": dataset,
-        "dim": rows["append_dim"],
-        "rows": int(rows.get("rows_written", 0)),
-        "started_at": info.get("started_at"),
-    }
-    return dataset
+    # Qimchi-Connect returns read-only views of the message. Copy them so later
+    # rows can be written into the accumulated snapshot.
+    held = dataset.copy(deep=True)
+    with _LIVE_ACCUM_LOCK:
+        _LIVE_ACCUM[measurement_id] = {
+            "dataset": held,
+            "dim": rows["append_dim"],
+            "rows": int(rows.get("rows_written", 0)),
+            "started_at": info.get("started_at"),
+            "nbytes": nbytes,
+            "used": time.monotonic(),
+        }
+    return held.copy(deep=False)
 
 
 def _merge_live_rows(
@@ -1480,15 +1522,23 @@ def _merge_live_rows(
     if int(rows.get("rows_total", -1)) != int(base.sizes[dim]):
         return None
 
-    stop = int(rows.get("rows_written", start))
-    for name, var in dataset.data_vars.items():
-        if name not in base.data_vars:
-            return None
-        if stop > start:
-            base[name].values[start:stop] = var.transpose(*base[name].dims).values
+    if any(name not in base.data_vars for name in dataset.data_vars):
+        return None
 
-    cached["rows"] = stop
-    base.encoding["qimchi_connect_rows"] = rows
+    stop = int(rows.get("rows_written", start))
+    if int(dataset.sizes.get(dim, 0)) != max(stop - start, 0):
+        return None
+    with _LIVE_ACCUM_LOCK:
+        if stop > start:
+            for name, var in dataset.variables.items():
+                if name in base.indexes or dim not in var.dims or name not in base:
+                    continue
+                target = base.variables[name]
+                target[{dim: slice(start, stop)}] = var.transpose(*target.dims).values
+        base.attrs.update(dataset.attrs)
+        cached["rows"] = stop
+        base.encoding["qimchi_connect_rows"] = rows
+        merged = base.copy(deep=False)
     logger.debug(
         "[live] %s: folded rows %d:%d of %s",
         measurement_id,
@@ -1496,15 +1546,21 @@ def _merge_live_rows(
         stop,
         rows.get("rows_total"),
     )
-    return base
+    return merged
 
 
 def _live_since_rows(measurement_id: str, info: Dict[str, Any]) -> Optional[int]:
-    """Return the first uncached row for this registration."""
-    cached = _LIVE_ACCUM.get(measurement_id)
-    if cached is None or cached.get("started_at") != info.get("started_at"):
-        return None
-    return cached["rows"] or None
+    """Return the row to fetch from for this registration."""
+    with _LIVE_ACCUM_LOCK:
+        cached = _LIVE_ACCUM.pop(measurement_id, None)
+        if cached is None:
+            return None
+        if cached.get("started_at") != info.get("started_at"):
+            return None
+        cached["used"] = time.monotonic()
+        _LIVE_ACCUM[measurement_id] = cached
+        # Refetch the last row because it may have been incomplete.
+        return max(cached["rows"] - 1, 0) or None
 
 
 class LiveMemoryProvider:
