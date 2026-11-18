@@ -428,6 +428,67 @@ test("a data slider reaches its maximum and keeps its place when a filter is app
   }
 });
 
+test("a slider can show the mean or spread over its dimension, and keeps it on refresh", async ({
+  page,
+}) => {
+  const state = await mockLiveHeatmapApi(page);
+  const slider = { repetition: { min: 0, max: 2, step: 1, value: 0 } };
+  type SliderRequest = { slider?: Record<string, { value: number; mode?: string }> };
+  const plotRequests: SliderRequest[] = [];
+  await page.route("**/plot/", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.plotType !== "HeatMap") return route.fallback();
+    plotRequests.push(body);
+    await route.fulfill({
+      json: {
+        success: true,
+        message: "created",
+        plots: [
+          {
+            id: "plot-HeatMap",
+            plot_ref: "plot-ref-HeatMap",
+            type: "HeatMap",
+            is_live: true,
+            plotJson: liveHeatmap.early,
+            slider_config: slider,
+          },
+        ],
+      },
+    });
+  });
+  const lastSlider = () =>
+    (state.transformRequests.at(-1) as SliderRequest | undefined)?.slider?.repetition;
+  await openLiveHeatmap(page);
+
+  await page.getByRole("button", { name: "Edit filters" }).first().click();
+  const panel = page.locator('[data-tour="filters-panel"]');
+  await panel.getByRole("tab", { name: /Sliders/ }).click();
+  const modes = panel.getByRole("radiogroup", { name: "How the plot uses repetition" });
+  await expect(modes.getByRole("radio", { name: "Slice" })).toHaveAttribute("aria-checked", "true");
+
+  await modes.getByRole("radio", { name: "Mean" }).click();
+  await expect.poll(() => lastSlider()?.mode).toBe("mean");
+  await expect(panel.locator('input[type="range"]')).toHaveCount(0);
+  await expect(panel.getByText(/Each point is the mean across repetition/)).toBeVisible();
+
+  await modes.getByRole("radio", { name: "Std dev" }).click();
+  await expect.poll(() => lastSlider()?.mode).toBe("std");
+
+  const before = plotRequests.length;
+  await panel.getByRole("button", { name: "Close modal" }).click();
+  await expect.poll(() => plotRequests.length, { timeout: 8_000 }).toBeGreaterThan(before + 1);
+  for (const request of plotRequests.slice(before + 1)) {
+    expect(request.slider?.repetition?.mode).toBe("std");
+  }
+
+  // Reset to the first value and disable the reduction.
+  await page.getByRole("button", { name: "Edit filters" }).first().click();
+  await panel.getByRole("tab", { name: /Sliders/ }).click();
+  await panel.getByRole("button", { name: "Reset repetition slider" }).click();
+  await expect.poll(() => lastSlider()).toEqual({ ...slider.repetition });
+  await expect(panel.locator('input[type="range"]')).toHaveCount(1);
+});
+
 test("switching an axis between linear and log clears the zoom", async ({ page }) => {
   await mockLiveHeatmapApi(page);
   await openLiveHeatmap(page);
