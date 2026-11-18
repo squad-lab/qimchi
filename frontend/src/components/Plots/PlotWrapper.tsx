@@ -23,6 +23,7 @@ import {
   GripVertical,
   ClipboardCopy,
   AlertTriangle,
+  ChartBarBig,
 } from "lucide-react";
 
 import { Data, Layout, Config } from "plotly.js";
@@ -38,6 +39,8 @@ import "./PlotWrapper.css";
 import PlotComponent from "./Plot";
 import LineCutGuide from "./LineCutGuide";
 import LineCutPopup from "./LineCutPopup";
+import ColorRangeHistogram from "./ColorRangeHistogram";
+import type { ColorRange } from "./ColorRangeHistogram";
 import { LineCutMarkerBar, LineCutMarkerOverlay } from "./LineCutMarkers";
 import { useLineCutMarkers } from "./useLineCutMarkers";
 import { useLineCutStore } from "../../stores/lineCutStore";
@@ -1588,7 +1591,10 @@ const PlotWrapper: React.FC<Props> = ({
             // If trace is not using a shared coloraxis, set per-trace fallback
             updatedTrace.colorscale = getColorscaleData(settings.hmap.colorscale);
             updatedTrace.reversescale = isReversedColorscale(settings.hmap.colorscale);
-            if (settings.hmap.rangecolor) {
+            if (settings.hmap.rangevalues) {
+              [updatedTrace.zmin, updatedTrace.zmax] = settings.hmap.rangevalues;
+              updatedTrace.zauto = false;
+            } else if (settings.hmap.rangecolor) {
               // Resolve z bounds from trace limits, then from the data array.
               let zMin = Infinity;
               let zMax = -Infinity;
@@ -1724,7 +1730,11 @@ const PlotWrapper: React.FC<Props> = ({
             settings.hmap.colorscale,
           );
           // Update or clear range
-          if (settings.hmap.rangecolor) {
+          if (settings.hmap.rangevalues) {
+            [newColoraxis.cmin, newColoraxis.cmax] = settings.hmap.rangevalues;
+            (newColoraxis as Record<string, unknown>).cauto = false;
+            (newColoraxis as Record<string, unknown>).autocolorscale = false;
+          } else if (settings.hmap.rangecolor) {
             // Resolve global bounds from Plotly, trace limits, then data arrays.
             let combinedMin = Infinity;
             let combinedMax = -Infinity;
@@ -2977,6 +2987,7 @@ const PlotWrapper: React.FC<Props> = ({
           | "toggle-maximize"
           | "toggle-bgcorr"
           | "swap-axes"
+          | "toggle-color-histogram"
           | "reset-plot"
           | "send-to-notes"
           | "export-images";
@@ -2999,6 +3010,8 @@ const PlotWrapper: React.FC<Props> = ({
         handleBGCorrToggle();
       } else if (action === "swap-axes") {
         handleSwapAxes();
+      } else if (action === "toggle-color-histogram") {
+        if (isHeatmapPlot) toggleColorHistogram();
       } else if (action === "reset-plot") {
         handleReset();
       } else if (action === "send-to-notes") {
@@ -3279,6 +3292,55 @@ const PlotWrapper: React.FC<Props> = ({
     },
     [plotConfig?.id, setPlotAppearance, setAppearanceSettings],
   );
+
+  const [isColorHistogramOpen, setIsColorHistogramOpen] = useState(false);
+  const showColorHistogram = isColorHistogramOpen && isHeatmapPlot;
+  const colorHistogramLogCounts = useSettingsStore(
+    (state) => state.settings.plots.colorHistogramLogCounts,
+  );
+  const toggleColorHistogram = useCallback(() => setIsColorHistogramOpen((open) => !open), []);
+  // On narrow cards, overlay the histogram instead of shrinking the plot.
+  const [isNarrowCard, setIsNarrowCard] = useState(false);
+  useEffect(() => {
+    const card = plotContainerRef.current;
+    if (!showColorHistogram || !card) return;
+    const observer = new ResizeObserver(() => setIsNarrowCard(card.clientWidth < 420));
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [showColorHistogram, isMaximized]);
+  const dockColorHistogram = showColorHistogram && !isNarrowCard;
+  // Preview while dragging and persist the range when the handle is released.
+  const handleColorRangeChange = useCallback(
+    (range: ColorRange, final: boolean) => {
+      if (!appearanceSettings.hmap) return;
+      const next = {
+        ...appearanceSettings,
+        hmap: { ...appearanceSettings.hmap, rangecolor: range.percent, rangevalues: range.values },
+      };
+      if (final) handleAppearanceSettingsChange(next);
+      else setAppearanceSettings(next);
+    },
+    [appearanceSettings, handleAppearanceSettingsChange, setAppearanceSettings],
+  );
+  const colorHistogram = (
+    <ColorRangeHistogram
+      plotJson={basePlotJson}
+      range={{
+        percent: appearanceSettings.hmap?.rangecolor ?? null,
+        values: appearanceSettings.hmap?.rangevalues ?? null,
+      }}
+      colorscale={displayedAppearance.hmap?.colorscale ?? "viridis"}
+      logCounts={colorHistogramLogCounts}
+      onLogCountsChange={(on) =>
+        useSettingsStore.getState().update(["plots", "colorHistogramLogCounts"], on)
+      }
+      onChange={handleColorRangeChange}
+      onClose={() => setIsColorHistogramOpen(false)}
+    />
+  );
+  const colorHistogramButtonLabel = showColorHistogram
+    ? "Hide Color Histogram (Z)"
+    : "Color Histogram (Z)";
 
   // Painter interactions (use store selectors)
   const deactivatePainter = usePainterStore((s) => s.deactivate);
@@ -3622,6 +3684,26 @@ const PlotWrapper: React.FC<Props> = ({
                 </Tooltip>
               )}
 
+              {isHeatmapPlot && (
+                <Tooltip content={colorHistogramButtonLabel} position="bottom">
+                  <button
+                    onClick={toggleColorHistogram}
+                    className={`relative p-1.5 rounded transition-colors duration-150 ${
+                      showColorHistogram
+                        ? "bg-blue-100 text-blue-600"
+                        : "qimchi-dark-hover-plain hover:bg-gray-200"
+                    }`}
+                    aria-label="Color Histogram"
+                    aria-pressed={showColorHistogram}
+                  >
+                    <ChartBarBig
+                      size={16}
+                      className={showColorHistogram ? "text-blue-600" : "text-gray-600"}
+                    />
+                  </button>
+                </Tooltip>
+              )}
+
               {/* LineCut (Heatmaps only) */}
               {isHeatmapPlot && (
                 <Tooltip
@@ -3673,7 +3755,11 @@ const PlotWrapper: React.FC<Props> = ({
               <div
                 className={`p-2 pb-0 h-full relative ${isSquareMode ? "square-mode" : ""}`}
                 style={{
-                  width: isLineCutActive ? "50%" : "100%",
+                  width: showColorHistogram
+                    ? `calc(${isLineCutActive ? "50%" : "100%"} - 7rem)`
+                    : isLineCutActive
+                      ? "50%"
+                      : "100%",
                   transition: "width 0.3s ease-in-out",
                 }}
               >
@@ -3843,6 +3929,8 @@ const PlotWrapper: React.FC<Props> = ({
                 )}
               </div>
 
+              {showColorHistogram && colorHistogram}
+
               {/* LineCut Side Panel (Maximized) */}
               {isLineCutActive && (
                 <div
@@ -3875,8 +3963,12 @@ const PlotWrapper: React.FC<Props> = ({
         onClick={() => handlePaintTargetClick()}
       >
         {/* Plot content */}
-        <div className="plot-content">
-          <div className={`p-2 pb-0 relative ${isSquareMode ? "square-mode" : ""}`}>
+        <div className={`plot-content ${dockColorHistogram ? "flex" : ""}`}>
+          <div
+            className={`p-2 pb-0 relative ${isSquareMode ? "square-mode" : ""} ${
+              dockColorHistogram ? "min-w-0 flex-1" : ""
+            }`}
+          >
             <div
               className="plot-status-badge absolute top-3 left-3 z-20 inline-flex items-center rounded-full border border-gray-200 bg-white/90 p-1 shadow-sm dark:bg-gray-800/90"
               aria-label={`Status: ${statusLabel[displayStatus]}`}
@@ -3964,6 +4056,10 @@ const PlotWrapper: React.FC<Props> = ({
               </div>
             )}
           </div>
+          {dockColorHistogram && colorHistogram}
+          {showColorHistogram && !dockColorHistogram && (
+            <div className="absolute inset-y-0 right-0 z-[11] flex shadow-lg">{colorHistogram}</div>
+          )}
         </div>
 
         {/* Loading overlay to prevent flickering during filter/slider operations */}
@@ -3981,10 +4077,17 @@ const PlotWrapper: React.FC<Props> = ({
           className={`
             absolute top-0 right-0 h-full w-12 bg-white border-l border-gray-200 shadow-lg
             flex flex-col justify-between py-2
-            transform transition-transform duration-300 ease-in-out
-            ${isHoveredOrFocused ? "translate-x-0" : "translate-x-full"}
+            transform transition-[transform,opacity] duration-300 ease-in-out
+            ${
+              isHoveredOrFocused
+                ? "translate-x-0"
+                : showColorHistogram
+                  ? "pointer-events-none opacity-0"
+                  : "translate-x-full"
+            }
           `}
-          style={{ zIndex: 10 }}
+          // Keep the controls beside an open histogram.
+          style={{ zIndex: 10, right: showColorHistogram ? "7rem" : undefined }}
         >
           {/* Close button at top */}
           <div className="flex justify-center">
@@ -4069,6 +4172,24 @@ const PlotWrapper: React.FC<Props> = ({
             <div className="flex flex-col gap-1 items-center mt-1">
               {isHeatmapPlot && (
                 <>
+                  <Tooltip content={colorHistogramButtonLabel} position="left">
+                    <button
+                      onClick={toggleColorHistogram}
+                      className={`relative p-1.5 rounded transition-colors duration-150 ${
+                        showColorHistogram
+                          ? "bg-blue-100 text-blue-600"
+                          : "qimchi-dark-hover-plain hover:bg-gray-200"
+                      }`}
+                      aria-label="Color Histogram"
+                      aria-pressed={showColorHistogram}
+                    >
+                      <ChartBarBig
+                        size={16}
+                        className={showColorHistogram ? "text-blue-600" : "text-gray-600"}
+                      />
+                    </button>
+                  </Tooltip>
+
                   <Tooltip content="LineCut Tool (Shift+X)" position="left">
                     <button
                       onClick={toggleLineCutMode}

@@ -896,6 +896,18 @@ const ViewerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
+            <strong>Color Histogram (Z):</strong> Shows the distribution of HeatMap values beside
+            the color scale. Drag either handle to change one end of the range, or drag the band to
+            move both. Click a displayed value to enter it directly. Double-click or select Full to
+            restore the full range; Clip excludes the lowest and highest 1% of points. Grey bars
+            fall outside the selected range. Lock preserves the selected values when live data or a
+            new measurement changes the data range. The histogram uses the same Color Range setting
+            as the Appearance panel, so exports and saved plot setups retain it
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
             <strong>LineCut (Shift+X):</strong> Inspect a horizontal, vertical or oblique slice of a
             HeatMap. Press X, Y or O to choose. For an oblique cut, click where it starts and then
             where it ends. Right-click the heat map to lock the cut in place, and right-click again
@@ -1525,6 +1537,7 @@ const KeyboardHelp = memo(() => (
           ["B", "Toggle BG Correction"],
           ["S", "Swap X/Y axes"],
           ["Shift+X", "Enter LineCut mode (HeatMap)"],
+          ["Z", "Show or hide the color histogram (HeatMap)"],
           ["X / Y / O", "Cut horizontally, vertically or obliquely (in LineCut)"],
           ["Right-click", "Lock or unlock the cut (in LineCut)"],
           ["R", "Reset plot data, filters, appearance and zoom"],

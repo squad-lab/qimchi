@@ -480,6 +480,7 @@ const Viewer = ({
         | "toggle-maximize"
         | "toggle-bgcorr"
         | "swap-axes"
+        | "toggle-color-histogram"
         | "reset-plot"
         | "send-to-notes"
         | "export-images",
@@ -722,6 +723,9 @@ const Viewer = ({
   useShortcut("selected-toggle-maximize", () => dispatchSelectedPlotShortcut("toggle-maximize"));
   useShortcut("selected-toggle-bgcorr", () => dispatchSelectedPlotShortcut("toggle-bgcorr"));
   useShortcut("selected-swap-axes", () => dispatchSelectedPlotShortcut("swap-axes"));
+  useShortcut("selected-toggle-color-histogram", () =>
+    dispatchSelectedPlotShortcut("toggle-color-histogram"),
+  );
   useShortcut("selected-reset-plot", () => dispatchSelectedPlotShortcut("reset-plot"));
   useShortcut("selected-send-to-notes", () => dispatchSelectedPlotShortcut("send-to-notes"));
   useShortcut("selected-export-images", () => dispatchSelectedPlotShortcut("export-images"));

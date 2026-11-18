@@ -29,6 +29,7 @@ import DualThumbSlider from "./DualThumbSlider";
 import ColorscalePicker, { type ColorscaleCategory } from "./ColorscalePicker";
 import Tooltip from "../Tooltip";
 import { engineeringFormatter } from "../../utils/engineeringFormat";
+import { unlockedRange } from "../../utils/colorHistogram";
 
 // The controls for each part of a plot's appearance. The per-plot Appearance
 // panel shows them as tabs; Settings shows them as the defaults for new plots.
@@ -593,19 +594,26 @@ export const ColormapSection: React.FC<ColormapSectionProps> = ({
           <div className="flex items-center justify-between mb-1.5 h-7">
             <label className="block text-sm font-medium text-gray-700">Color Range</label>
             <div className="flex items-center gap-1">
-              {settings.hmap?.rangecolor &&
-                (settings.hmap.rangecolor[0] !== 0 || settings.hmap.rangecolor[1] !== 100) && (
-                  <Tooltip content="Reset to automatic range">
-                    <button
-                      onClick={() => updateSetting(["hmap", "rangecolor"], null)}
-                      className="p-1 rounded text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                      aria-label="Reset color range"
-                    >
-                      <RotateCcw size={16} />
-                    </button>
-                  </Tooltip>
-                )}
-              <Tooltip content="Percentage of the data range (0% = data min, 100% = data max)">
+              {(settings.hmap?.rangevalues ||
+                (settings.hmap?.rangecolor &&
+                  (settings.hmap.rangecolor[0] !== 0 || settings.hmap.rangecolor[1] !== 100))) && (
+                <Tooltip content="Reset to automatic range">
+                  <button
+                    onClick={() =>
+                      updateSetting(["hmap"], {
+                        ...settings.hmap,
+                        rangecolor: null,
+                        rangevalues: null,
+                      })
+                    }
+                    className="p-1 rounded text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                    aria-label="Reset color range"
+                  >
+                    <RotateCcw size={16} />
+                  </button>
+                </Tooltip>
+              )}
+              <Tooltip content="To be deprecated: use the plot's Color Histogram (Z) instead. Percentage of the data range (0% = data min, 100% = data max).">
                 <span className="inline-flex items-center gap-1 text-xs text-gray-600">
                   <Info size={16} className="text-blue-500" />
                 </span>
@@ -666,6 +674,35 @@ export const ColormapSection: React.FC<ColormapSectionProps> = ({
 
               const hasValidBounds = zMin !== Infinity && zMax !== -Infinity;
               const range = hasValidBounds ? zMax - zMin : 0;
+
+              const locked = settings.hmap?.rangevalues;
+              if (locked) {
+                const formatLocked = engineeringFormatter(
+                  (plotJson?.layout as any)?.meta?.qimchi_units?.z,
+                  locked,
+                );
+                return (
+                  <div className="flex items-center justify-between gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+                    <span>
+                      Locked to {formatLocked(locked[0])} to {formatLocked(locked[1])}. The color
+                      histogram keeps these values as the data changes.
+                    </span>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-amber-100"
+                      onClick={() =>
+                        updateSetting(["hmap"], {
+                          ...settings.hmap,
+                          rangecolor: hasValidBounds ? unlockedRange([zMin, zMax], locked) : null,
+                          rangevalues: null,
+                        })
+                      }
+                    >
+                      Unlock
+                    </button>
+                  </div>
+                );
+              }
 
               const pctMin = settings.hmap?.rangecolor?.[0] ?? 0;
               const pctMax = settings.hmap?.rangecolor?.[1] ?? 100;

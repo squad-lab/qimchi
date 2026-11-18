@@ -60,6 +60,7 @@ export type ShortcutAction =
   | "selected-toggle-maximize"
   | "selected-toggle-bgcorr"
   | "selected-swap-axes"
+  | "selected-toggle-color-histogram"
   | "selected-reset-plot"
   | "selected-send-to-notes"
   | "selected-export-images"
@@ -120,6 +121,7 @@ export const KEYBOARD_SHORTCUTS: Record<string, ShortcutConfig | ShortcutConfig[
     { action: "toggle-settings", shift: true }, // Shift+S
   ],
   x: { action: "selected-enter-linecut", shift: true },
+  z: { action: "selected-toggle-color-histogram" },
   // Bare digits pick a plot; Alt+digit opens the matching sidebar pane.
   "1": [{ action: "select-plot-1" }, { action: "show-explorer", alt: true }],
   "2": [{ action: "select-plot-2" }, { action: "show-metadata", alt: true }],
