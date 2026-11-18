@@ -8,8 +8,9 @@ from qcodes.dataset import (
     load_or_create_experiment,
 )
 
-from api import data_loader
+from api import data_loader, plots
 from api.dirtree import build_attrs_payload
+from api.filters import _extract_axis_data
 
 
 @pytest.fixture
@@ -56,6 +57,26 @@ def test_a_repeated_sweep_gets_a_repetition_axis(record):
     assert build_attrs_payload(dataset)["independents"] == ["vg", "repetition"]
     assert dataset.sizes == {"repetition": 3, "vg": 5}
     np.testing.assert_array_equal(dataset["i"].sel(repetition=2), np.arange(5) + 20)
+
+
+def test_a_repeated_sweep_can_be_averaged_over_its_repetitions(record):
+    dataset = record(
+        [("vg", {"unit": "V"}), ("i", {"setpoints": ("vg",), "unit": "A"})],
+        [{"vg": g, "i": g + 10 * r} for r in range(3) for g in range(5)],
+    )
+
+    (plot,) = plots.create_line_plots(
+        [dataset],
+        ["runs.db#run_id=1"],
+        ["vg"],
+        ["i"],
+        slider={"repetition": {"value": 0, "mode": "mean"}},
+    )
+
+    trace = plot["plotJson"]["data"][0]
+    np.testing.assert_allclose(_extract_axis_data(trace, "y"), np.arange(5) + 10)
+    units = plot["plotJson"]["layout"]["meta"]["qimchi_units"]["y"]
+    assert (units["label"], units["unit"]) == ("i, mean over repetition", "A")
 
 
 def test_a_repeated_2d_grid_keeps_its_map_and_repeats_it(record):

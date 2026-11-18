@@ -31,14 +31,21 @@ import { fitToWindow, useKeepRndInWindow } from "../../utils/keepInWindow";
 import "./FiltersModal.css";
 import { useToast } from "../../hooks/useToast";
 import NumericInput from "../NumericInput";
-import type { FilterSettings, AppliedFilter, SliderConfig } from "../../components/interfaces";
+import type {
+  FilterSettings,
+  AppliedFilter,
+  SliderConfig,
+  SliderReduction,
+} from "../../components/interfaces";
 import {
   sliderIndexOf,
   sliderSteps,
   sliderText,
   sliderValueAt,
   visibleSliders,
+  withSliderMode,
 } from "../../utils/sliders";
+import Segmented from "../Segmented";
 import { ApplyButton, formatTitleWithUUID, getPlotTypeIcon, LogChartIcon } from "./UtilComponents";
 import Tooltip from "../Tooltip";
 import RadialDial from "./RadialDial";
@@ -231,6 +238,27 @@ const FILTER_DEFINITIONS = {
     icon: Crosshair,
     description: "Subtract a plane defined by 3 points",
   },
+};
+
+const SLIDER_MODE_LABELS: Record<SliderReduction, string> = {
+  mean: "Mean",
+  std: "Std dev",
+};
+
+const SLIDER_MODE_OPTIONS: { value: SliderReduction | "value"; label: string; title: string }[] = [
+  { value: "value", label: "Slice", title: "Show the data at one value" },
+  { value: "mean", label: SLIDER_MODE_LABELS.mean, title: "Average over every value" },
+  {
+    value: "std",
+    label: SLIDER_MODE_LABELS.std,
+    title: "Standard deviation over every value",
+  },
+];
+
+const SLIDER_MODE_DESCRIPTIONS: Record<SliderReduction, (key: string) => string> = {
+  mean: (key) => `Each point is the mean across ${key}. Unmeasured values are excluded.`,
+  std: (key) =>
+    `Each point is the sample standard deviation across ${key} (n − 1). Points measured once are left empty.`,
 };
 
 // Typeset the R_in label; other labels are plain text.
@@ -729,14 +757,23 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
     }, 50);
   };
 
+  const updateSliderMode = (key: string, mode: SliderReduction | undefined) => {
+    const updatedSliders = {
+      ...localSliders,
+      [key]: withSliderMode(localSliders[key], mode),
+    };
+    setLocalSliders(updatedSliders);
+    onApplyFilters(buildAppliedFilters(), updatedSliders);
+  };
+
   const resetSlider = (key: string) => {
     if (availableSliders[key]) {
       const updatedSliders = {
         ...localSliders,
-        [key]: {
-          ...localSliders[key],
-          value: availableSliders[key].min,
-        },
+        [key]: withSliderMode(
+          { ...localSliders[key], value: availableSliders[key].min },
+          undefined,
+        ),
       };
       setLocalSliders(updatedSliders);
 
@@ -749,10 +786,10 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
     const resetSliders: Record<string, SliderConfig> = {};
     Object.keys(localSliders).forEach((key) => {
       if (availableSliders[key]) {
-        resetSliders[key] = {
-          ...localSliders[key],
-          value: availableSliders[key].min,
-        };
+        resetSliders[key] = withSliderMode(
+          { ...localSliders[key], value: availableSliders[key].min },
+          undefined,
+        );
       }
     });
     setLocalSliders(resetSliders);
@@ -1334,7 +1371,7 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
                           <div className="flex justify-between items-center w-full">
                             <h3 className="text-lg font-semibold text-gray-800">Data Sliders</h3>
                             <Tooltip
-                              content="Drag to navigate through extra data dimensions."
+                              content="Select one value from each extra dimension, or reduce it by its mean or sample standard deviation."
                               position="left"
                             >
                               <Info size={16} className="text-gray-400 cursor-help" />
@@ -1373,6 +1410,7 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
                             {sliderKeys.map((key) => {
                               const slider = localSliders[key];
                               const available = availableSliders[key] || slider;
+                              const mode = slider.mode;
 
                               return (
                                 <div key={key} className="bg-gray-50 p-3 rounded-lg space-y-3">
@@ -1381,8 +1419,12 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
                                       {key}
                                     </label>
                                     <div className="flex items-center space-x-2">
-                                      <span className="text-sm text-gray-500 font-mono bg-white px-2 py-1 rounded">
-                                        {sliderText(available, slider.value)}
+                                      <span
+                                        className={`text-sm text-gray-500 bg-white px-2 py-1 rounded ${mode ? "" : "font-mono"}`}
+                                      >
+                                        {mode
+                                          ? SLIDER_MODE_LABELS[mode]
+                                          : sliderText(available, slider.value)}
                                       </span>
                                       <button
                                         onClick={() => resetSlider(key)}
@@ -1394,39 +1436,55 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
                                     </div>
                                   </div>
 
-                                  <div className="space-y-2">
-                                    <input
-                                      type="range"
-                                      title={`${key} slider value: ${sliderText(available, slider.value)}`}
-                                      min={0}
-                                      max={sliderSteps(available)}
-                                      step={1}
-                                      value={sliderIndexOf(available, slider.value)}
-                                      onChange={(e) =>
-                                        updateSliderValue(
-                                          key,
-                                          sliderValueAt(available, Number(e.target.value)),
-                                        )
-                                      }
-                                      className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                      style={{
-                                        background: `linear-gradient(to right, #3b82f6 0%, #3b82f6 ${
-                                          ((slider.value - available.min) /
-                                            (available.max - available.min)) *
-                                          100
-                                        }%, #e5e7eb ${
-                                          ((slider.value - available.min) /
-                                            (available.max - available.min)) *
-                                          100
-                                        }%, #e5e7eb 100%)`,
-                                      }}
-                                    />
+                                  <Segmented
+                                    label={`How the plot uses ${key}`}
+                                    value={mode ?? "value"}
+                                    options={SLIDER_MODE_OPTIONS}
+                                    onChange={(next) =>
+                                      updateSliderMode(key, next === "value" ? undefined : next)
+                                    }
+                                    disabled={sliderSteps(available) === 0}
+                                  />
 
-                                    <div className="flex justify-between text-xs text-gray-400">
-                                      <span>{sliderText(available, available.min)}</span>
-                                      <span>{sliderText(available, available.max)}</span>
+                                  {mode ? (
+                                    <p className="text-xs leading-relaxed text-gray-600">
+                                      {SLIDER_MODE_DESCRIPTIONS[mode](key)}
+                                    </p>
+                                  ) : (
+                                    <div className="space-y-2">
+                                      <input
+                                        type="range"
+                                        title={`${key} slider value: ${sliderText(available, slider.value)}`}
+                                        min={0}
+                                        max={sliderSteps(available)}
+                                        step={1}
+                                        value={sliderIndexOf(available, slider.value)}
+                                        onChange={(e) =>
+                                          updateSliderValue(
+                                            key,
+                                            sliderValueAt(available, Number(e.target.value)),
+                                          )
+                                        }
+                                        className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        style={{
+                                          background: `linear-gradient(to right, #3b82f6 0%, #3b82f6 ${
+                                            ((slider.value - available.min) /
+                                              (available.max - available.min)) *
+                                            100
+                                          }%, #e5e7eb ${
+                                            ((slider.value - available.min) /
+                                              (available.max - available.min)) *
+                                            100
+                                          }%, #e5e7eb 100%)`,
+                                        }}
+                                      />
+
+                                      <div className="flex justify-between text-xs text-gray-400">
+                                        <span>{sliderText(available, available.min)}</span>
+                                        <span>{sliderText(available, available.max)}</span>
+                                      </div>
                                     </div>
-                                  </div>
+                                  )}
                                 </div>
                               );
                             })}

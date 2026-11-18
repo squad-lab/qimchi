@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { sliderIndexOf, sliderSteps, sliderText, sliderValueAt, visibleSliders } from "./sliders";
+import {
+  sliderChanged,
+  sliderIndexOf,
+  sliderSteps,
+  sliderText,
+  sliderValueAt,
+  visibleSliders,
+  withSliderMode,
+} from "./sliders";
 
 const param = { min: 0, max: 2, step: 1, value: 0, labels: ["deltaCq", "tau", "c"] };
 const field = { min: -1, max: 1, step: 0.5, value: -1 };
@@ -28,6 +36,16 @@ describe("visibleSliders", () => {
 
     expect(Object.keys(shown)).toEqual(["param"]);
     expect(shown.param.value).toBe(2);
+  });
+
+  it("keeps the plot's mean or standard deviation, and its return to one value", () => {
+    const shown = visibleSliders(
+      { param, field: { ...field, mode: "mean" } },
+      { param: { ...param, mode: "std" }, field: { ...field } },
+    );
+
+    expect(shown.param.mode).toBe("std");
+    expect(shown.field).not.toHaveProperty("mode");
   });
 
   it("starts a new slider at its minimum and keeps the backend's range and labels", () => {
@@ -66,5 +84,22 @@ describe("slider steps", () => {
     const single = { min: 5, max: 5, step: 1, value: 5 };
     expect(sliderSteps(single)).toBe(0);
     expect(sliderValueAt(single, 3)).toBe(5);
+  });
+});
+
+describe("slider modes", () => {
+  it("sets a mode, and removes it to pick one value again", () => {
+    const averaged = withSliderMode(field, "mean");
+
+    expect(averaged).toEqual({ ...field, mode: "mean" });
+    expect(withSliderMode(averaged, undefined)).toEqual(field);
+    expect(field).not.toHaveProperty("mode");
+  });
+
+  it("counts a change of mode as a change", () => {
+    expect(sliderChanged(field, { ...field })).toBe(false);
+    expect(sliderChanged(field, { ...field, mode: "std" })).toBe(true);
+    expect(sliderChanged(field, { ...field, value: 0 })).toBe(true);
+    expect(sliderChanged(undefined, field)).toBe(true);
   });
 });

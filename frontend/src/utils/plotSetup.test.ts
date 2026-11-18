@@ -157,6 +157,21 @@ describe("readPlotSetup", () => {
     });
   });
 
+  it("keeps a slider's mean or standard deviation and drops modes it does not know", () => {
+    const sliders = {
+      repetition: { min: 0, max: 2, step: 1, value: 0, mode: "mean" },
+      field: { min: 0, max: 1, step: 0.5, value: 0.5, mode: "median" },
+    };
+    const read = readPlotSetup(
+      file([{ plotType: "LinePlot", indeps: ["x"], deps: ["y"], sliders }]),
+    );
+
+    expect(read.ok && read.plots[0].sliders).toEqual({
+      repetition: sliders.repetition,
+      field: { min: 0, max: 1, step: 0.5, value: 0.5 },
+    });
+  });
+
   it("refuses a file with no drawable plots", () => {
     expect(readPlotSetup(file([{ plotType: "HeatMap", indeps: [], deps: [] }])).ok).toBe(false);
   });

@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from api import figures, plots
 from api.figures import HeatMap, Line
+from api.filters import _extract_axis_data
 from api.models import PlotRequest
 
 
@@ -592,6 +593,192 @@ def test_a_labelled_dimension_is_sliced_by_position():
     assert result.sizes == {"x": 4}
     assert str(result["mode"].values) == "b"
     assert clamped["signal"].values.tolist() == [8.0, 9.0, 10.0, 11.0]
+
+
+def _repeated_sweep() -> xr.Dataset:
+    """Three repetitions of a gate sweep; the last was stopped two points early."""
+    current = np.array(
+        [[1.0, 2.0, 3.0, 4.0], [3.0, 4.0, 5.0, 6.0], [5.0, 6.0, np.nan, np.nan]]
+    )
+    return xr.Dataset(
+        {
+            "current": (
+                ("repetition", "gate"),
+                current,
+                {"label": "Current", "unit": "A"},
+            ),
+            "gate_readback": (
+                ("repetition", "gate"),
+                np.tile([0.0, 1.0, 2.0, 3.0], (3, 1)) + [[0.0], [0.1], [0.2]],
+            ),
+            "offset": ("gate", np.ones(4)),
+        },
+        coords={
+            "repetition": [0, 1, 2],
+            "gate": [0.0, 1.0, 2.0, 3.0],
+            "time": (("repetition", "gate"), np.arange(12.0).reshape(3, 4)),
+        },
+        attrs={"path": "/data/repeated.nc"},
+    )
+
+
+def _trace_values(plot_json, axis):
+    return _extract_axis_data(plot_json["data"][0], axis)
+
+
+def test_a_slider_can_average_its_dimension():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 0, "mode": "mean"}}
+    )
+
+    assert result.sizes == {"gate": 4}
+    np.testing.assert_allclose(result["current"], [3.0, 4.0, 4.0, 5.0])
+    assert result["current"].attrs == {
+        "label": "Current, mean over repetition",
+        "long_name": "Current, mean over repetition",
+        "unit": "A",
+    }
+    # Coordinates along the averaged dimension are averaged with it.
+    np.testing.assert_allclose(result["time"], [4.0, 5.0, 6.0, 7.0])
+    assert "time" in result.coords
+    np.testing.assert_array_equal(result["offset"], np.ones(4))
+    assert result.attrs == dataset.attrs
+
+
+def test_a_slider_can_take_the_spread_along_its_dimension():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 0, "mode": "std"}}
+    )
+
+    # The sample standard deviation, of the points each repetition measured.
+    np.testing.assert_allclose(result["current"], [2.0, 2.0, np.sqrt(2), np.sqrt(2)])
+    assert result["current"].attrs["label"] == "Current, std dev over repetition"
+    assert result["current"].attrs["unit"] == "A"
+    # A constant has no spread to show, so it is left as it is.
+    np.testing.assert_array_equal(result["offset"], np.ones(4))
+
+
+def test_a_spread_is_drawn_against_the_mean_of_a_measured_axis():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate_readback"], {"repetition": {"value": 0, "mode": "std"}}
+    )
+
+    np.testing.assert_allclose(result["gate_readback"], [0.1, 1.1, 2.1, 3.1])
+    assert (
+        result["gate_readback"].attrs["label"] == "gate_readback, mean over repetition"
+    )
+
+
+def test_a_point_measured_once_has_no_spread():
+    dataset = _repeated_sweep().isel(repetition=[1, 2])
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 1, "mode": "std"}}
+    )
+
+    assert np.isnan(result["current"].values[2:]).all()
+
+
+def test_a_plotted_dimension_is_never_reduced():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset,
+        ["gate", "repetition"],
+        {"gate": {"value": 0, "mode": "mean"}, "repetition": {"value": 0}},
+    )
+
+    assert result.sizes == dataset.sizes
+
+
+def test_an_unknown_slider_mode_picks_the_value():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 1, "mode": "median"}}
+    )
+
+    np.testing.assert_array_equal(result["current"], [3.0, 4.0, 5.0, 6.0])
+
+
+def test_only_the_plotted_variables_are_reduced():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 0, "mode": "mean"}}, ["current"]
+    )
+
+    assert "gate_readback" not in result
+    np.testing.assert_allclose(result["current"], [3.0, 4.0, 4.0, 5.0])
+    # A variable that does not span the averaged dimension is kept as it is.
+    np.testing.assert_array_equal(result["offset"], np.ones(4))
+
+
+@pytest.mark.parametrize("create", ["create_line_plots", "create_heat_maps"])
+def test_plots_reduce_only_what_they_draw(monkeypatch, create):
+    reduced = []
+    reduce = plots.reduce_dimensions
+
+    def spy(dataset, reductions, axes, plotted=None):
+        reduced.append(plotted)
+        return reduce(dataset, reductions, axes, plotted)
+
+    monkeypatch.setattr(plots, "reduce_dimensions", spy)
+    dataset = _repeated_sweep().expand_dims(row=[0.0, 1.0])
+    indeps = ["gate"] if create == "create_line_plots" else ["row", "gate"]
+
+    getattr(plots, create)(
+        [dataset],
+        ["/data/repeated.nc"],
+        indeps,
+        ["current"],
+        slider={"repetition": {"value": 0, "mode": "mean"}},
+    )
+
+    assert reduced == [["current"]]
+
+
+def test_line_plots_return_and_use_the_requested_slider_mode():
+    created = plots.create_line_plots(
+        [_repeated_sweep()],
+        ["/data/repeated.nc"],
+        ["gate"],
+        ["current"],
+        slider={"repetition": {"value": 0, "mode": "mean"}, "absent": {"mode": "std"}},
+    )
+
+    plot = created[0]
+    assert plot["slider_config"]["repetition"]["mode"] == "mean"
+    assert "absent" not in plot["slider_config"]
+    units = plot["plotJson"]["layout"]["meta"]["qimchi_units"]["y"]
+    assert (units["label"], units["unit"]) == ("Current, mean over repetition", "A")
+    np.testing.assert_allclose(
+        _trace_values(plot["plotJson"], "y"), [3.0, 4.0, 4.0, 5.0]
+    )
+
+
+def test_heat_maps_average_a_repeated_map():
+    dataset = xr.Dataset(
+        {"z": (("repetition", "x", "y"), np.arange(8.0).reshape(2, 2, 2))},
+        coords={"repetition": [0, 1], "x": [0.0, 1.0], "y": [0.0, 1.0]},
+    )
+
+    created = plots.create_heat_maps(
+        [dataset],
+        ["/run.nc"],
+        ["x", "y"],
+        ["z"],
+        slider={"repetition": {"value": 0, "mode": "mean"}},
+    )
+
+    z = _trace_values(created[0]["plotJson"], "z").reshape(2, 2)
+    np.testing.assert_allclose(z, [[2.0, 3.0], [4.0, 5.0]])
 
 
 def _fits_and_std() -> xr.Dataset:

@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import threading
+import warnings
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -413,7 +414,115 @@ def measure_coordinates(dataset: xr.Dataset, deps: List[str]) -> xr.Dataset:
     return dataset.reset_coords(names) if names else dataset
 
 
+# Slider modes that reduce a dimension instead of selecting one value.
+SLIDER_REDUCTIONS = {"mean": "mean", "std": "std dev"}
+
+
+def with_requested_sliders(available: Dict, requested: Optional[Dict]) -> Dict:
+    """Apply requested slider values and modes to the dataset's own sliders."""
+    for dim, config in (requested or {}).items():
+        if dim not in available or not isinstance(config, dict):
+            continue
+        if "value" in config:
+            available[dim]["value"] = config["value"]
+        if config.get("mode") in SLIDER_REDUCTIONS:
+            available[dim]["mode"] = config["mode"]
+    return available
+
+
+def _reduction_label(variable: xr.DataArray, name: str, done: Dict[str, str]) -> str:
+    """Add each dimensional reduction to a variable's display label."""
+    label = variable.attrs.get("label") or variable.attrs.get("long_name") or name
+    by_mode: Dict[str, List[str]] = {}
+    for dim, mode in done.items():
+        by_mode.setdefault(mode, []).append(dim)
+    parts = [
+        f"{SLIDER_REDUCTIONS[mode]} over {' and '.join(dims)}"
+        for mode, dims in by_mode.items()
+    ]
+    return f"{label}, {', '.join(parts)}"
+
+
+def reduce_dimensions(
+    dataset: xr.Dataset,
+    reductions: Dict[str, str],
+    axes: List[str],
+    plotted: Optional[List[str]] = None,
+) -> xr.Dataset:
+    """Average dimensions, or take the standard deviation along them.
+
+    Axes are always averaged, so a standard deviation is drawn against the mean
+    position of the points it describes. When ``plotted`` is given, data
+    variables not in it that span a reduced dimension are left out rather than
+    reduced.
+    """
+    if not reductions:
+        return dataset
+    dims = set(reductions)
+    along = [
+        str(name)
+        for name, coord in dataset.coords.items()
+        if name not in dataset.indexes and dims & set(coord.dims)
+    ]
+    dataset = dataset.reset_coords(along)
+    averaged = {*along, *axes}
+
+    data_vars = {}
+    for name, variable in dataset.data_vars.items():
+        own = [str(dim) for dim in variable.dims if dim in dims]
+        if not own:
+            data_vars[name] = variable
+            continue
+        if variable.dtype.kind not in "biufc":
+            continue
+        if plotted is not None and name not in plotted and name not in axes:
+            continue
+        done = {dim: "mean" if name in averaged else reductions[dim] for dim in own}
+        means = [dim for dim, mode in done.items() if mode == "mean"]
+        spreads = [dim for dim, mode in done.items() if mode == "std"]
+        # Sample standard deviation is NaN for points measured at most once.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            if means:
+                variable = variable.mean(means, skipna=True, keep_attrs=True)
+            if spreads:
+                variable = variable.std(spreads, skipna=True, ddof=1, keep_attrs=True)
+        label = _reduction_label(variable, str(name), done)
+        variable.attrs.update(label=label, long_name=label)
+        data_vars[name] = variable
+
+    coords = {
+        name: coord
+        for name, coord in dataset.coords.items()
+        if not dims & set(coord.dims)
+    }
+    reduced = xr.Dataset(data_vars, coords=coords, attrs=dataset.attrs)
+    return reduced.set_coords([name for name in along if name in reduced])
+
+
 def apply_data_slicing(
+    dataset: xr.Dataset,
+    indeps: List[str],
+    slider: Dict,
+    deps: Optional[List[str]] = None,
+) -> xr.Dataset:
+    """Slice or reduce non-plotted dimensions according to their sliders."""
+    if not slider:
+        return dataset
+    plotted = plotted_dimensions(dataset, indeps)
+    reductions = {
+        str(dim): slider[dim]["mode"]
+        for dim in dataset.dims
+        if dim not in plotted
+        and isinstance(slider.get(dim), dict)
+        and slider[dim].get("mode") in SLIDER_REDUCTIONS
+    }
+    selection = {dim: config for dim, config in slider.items() if dim not in reductions}
+    dataset = _select_slider_values(dataset, indeps, selection)
+    return reduce_dimensions(dataset, reductions, indeps, deps)
+
+
+def _select_slider_values(
     dataset: xr.Dataset, indeps: List[str], slider: Dict
 ) -> xr.Dataset:
     """Slice non-plotted dimensions at their slider values."""
@@ -596,11 +705,7 @@ def create_line_plots(
             # Always generate accurate slider configuration from the dataset dimensions
             auto_slider_config = gen_slider_config(dataset, indeps, deps)
 
-            # If a slider config is provided (e.g. from frontend LineCut), update the values
-            if slider:
-                for dim, config in slider.items():
-                    if dim in auto_slider_config and "value" in config:
-                        auto_slider_config[dim]["value"] = config["value"]
+            with_requested_sliders(auto_slider_config, slider)
 
             slider_for_slicing = auto_slider_config
 
@@ -609,7 +714,7 @@ def create_line_plots(
                 logger.debug(
                     f"create_line_plots || Applying data slicing for dataset {i} with slider: {slider_for_slicing}"
                 )
-                dataset = apply_data_slicing(dataset, indeps, slider_for_slicing)
+                dataset = apply_data_slicing(dataset, indeps, slider_for_slicing, deps)
 
             dataset = measure_coordinates(dataset, deps)
             plot_indeps, companion = list(indeps), None
@@ -726,17 +831,13 @@ def create_heat_maps(
             # Always generate accurate slider configuration from the dataset dimensions
             auto_slider_config = gen_slider_config(dataset, indeps, deps)
 
-            # If a slider config is provided (e.g. from frontend LineCut), update the values
-            if slider:
-                for dim, config in slider.items():
-                    if dim in auto_slider_config and "value" in config:
-                        auto_slider_config[dim]["value"] = config["value"]
+            with_requested_sliders(auto_slider_config, slider)
 
             slider_for_slicing = auto_slider_config
 
             # Apply data slicing if slider is provided
             if slider_for_slicing:
-                dataset = apply_data_slicing(dataset, indeps, slider_for_slicing)
+                dataset = apply_data_slicing(dataset, indeps, slider_for_slicing, deps)
 
             dataset = measure_coordinates(dataset, deps)
 

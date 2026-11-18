@@ -80,6 +80,7 @@ import {
 import { engineeringPresentation, unitMetaFromLayout } from "./engineeringTicks";
 import { engineeringFormatter, type AxisUnitMeta } from "../../utils/engineeringFormat";
 import { normalizeMixedLatexTitle } from "../../utils/latexTitle";
+import { sliderChanged } from "../../utils/sliders";
 import {
   cutPlotAxis,
   OBLIQUE_CUT_CAVEAT,
@@ -2111,11 +2112,9 @@ const PlotWrapper: React.FC<Props> = ({
           return true;
         }
 
-        const slidersChanged = newSliderKeys.some((key) => {
-          const currentSlider = sliderConfig[key];
-          const newSlider = newSliders[key];
-          return !currentSlider || currentSlider.value !== newSlider.value;
-        });
+        const slidersChanged = newSliderKeys.some(
+          (key) => !sliderConfig[key] || sliderChanged(sliderConfig[key], newSliders[key]),
+        );
 
         return slidersChanged;
       }
@@ -2183,11 +2182,9 @@ const PlotWrapper: React.FC<Props> = ({
         // Check if slider values have actually changed from the last applied ones
         const hasSliderValuesChanged =
           isSliderChange &&
-          Object.keys(sliders).some((key) => {
-            const newValue = sliders[key]?.value;
-            const lastValue = lastAppliedSliders.current[key]?.value;
-            return newValue !== lastValue;
-          });
+          Object.keys(sliders).some((key) =>
+            sliderChanged(sliders[key], lastAppliedSliders.current[key]),
+          );
 
         const shouldUseSliderPath =
           hasSliderValuesChanged || (isSliderChange && Object.keys(sliderConfig).length === 0);
