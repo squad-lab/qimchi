@@ -55,7 +55,7 @@ test("the Basket always keeps a measurement selected", async ({ page }) => {
   await fillBasket(page);
 
   // Adding more items preserves the initial selection.
-  expect(await selectedNames(page)).toEqual([NAMES[0]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[0]]);
   await expect(page.getByText(`Selected: ${NAMES[0]}`)).toBeVisible();
   await expect(page.getByRole("checkbox", { name: `Select ${NAMES[0]}` })).toBeChecked();
 
@@ -64,15 +64,15 @@ test("the Basket always keeps a measurement selected", async ({ page }) => {
   await card(page, NAMES[0])
     .getByText(NAMES[0], { exact: true })
     .click({ modifiers: ["Control"] });
-  expect(await selectedNames(page)).toEqual([NAMES[0]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[0]]);
 
   // Removal selects the nearest item and persists that choice.
   await card(page, NAMES[2]).getByText(NAMES[2], { exact: true }).click();
   await card(page, NAMES[2]).getByTitle("Remove").click();
-  expect(await selectedNames(page)).toEqual([NAMES[1]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[1]]);
   await page.reload();
   await expect(page.getByRole("option")).toHaveCount(NAMES.length - 1);
-  expect(await selectedNames(page)).toEqual([NAMES[1]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[1]]);
 });
 
 test("Basket measurements are selected with the mouse like files", async ({ page }) => {
@@ -82,15 +82,15 @@ test("Basket measurements are selected with the mouse like files", async ({ page
   await card(page, NAMES[1])
     .getByText(NAMES[1], { exact: true })
     .click({ modifiers: ["Shift"] });
-  expect(await selectedNames(page)).toEqual([NAMES[1], NAMES[2], NAMES[3]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[1], NAMES[2], NAMES[3]]);
 
   await page.getByRole("checkbox", { name: `Select ${NAMES[2]}` }).click();
-  expect(await selectedNames(page)).toEqual([NAMES[1], NAMES[3]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[1], NAMES[3]]);
 
   await card(page, NAMES[0])
     .getByText(NAMES[0], { exact: true })
     .click({ modifiers: ["Control"] });
-  expect(await selectedNames(page)).toEqual([NAMES[0], NAMES[1], NAMES[3]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[0], NAMES[1], NAMES[3]]);
   await expect(page.getByText("Selected: 3 datasets")).toBeVisible();
 });
 
@@ -101,23 +101,23 @@ test("Basket measurements are selected with the keyboard while the Basket has fo
   await card(page, NAMES[3]).getByText(NAMES[3], { exact: true }).click();
 
   await page.keyboard.press("ArrowRight");
-  expect(await selectedNames(page)).toEqual([NAMES[2]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[2]]);
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Shift+ArrowRight");
-  expect(await selectedNames(page)).toEqual([NAMES[0], NAMES[1], NAMES[2]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[0], NAMES[1], NAMES[2]]);
 
   await page.keyboard.press("Control+ArrowLeft");
   await page.keyboard.press("Space");
-  expect(await selectedNames(page)).toEqual([NAMES[0], NAMES[2]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[0], NAMES[2]]);
 
   await page.keyboard.press("Home");
-  expect(await selectedNames(page)).toEqual([NAMES[3]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[3]]);
   await page.keyboard.press("Control+KeyA");
-  expect(await selectedNames(page)).toEqual(NAMES);
+  await expect.poll(() => selectedNames(page)).toEqual(NAMES);
 
   // Shortcuts are inactive outside the Basket.
   await page.locator("body").focus();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("ArrowRight");
-  expect(await selectedNames(page)).toEqual(NAMES);
+  await expect.poll(() => selectedNames(page)).toEqual(NAMES);
 });

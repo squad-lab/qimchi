@@ -558,6 +558,9 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await back();
   await expect(page.locator('[data-tour="filters-panel"]')).toHaveCount(0);
   await expect(cardTitle(page)).toHaveText("Filters");
+  // The walkthrough checks every 400 ms; reopening before it has seen the panel
+  // closed would not count as doing the step again.
+  await expect(cardButton(page, "Next")).toBeDisabled();
 
   // Returning to Composer removes the line plot created by that step.
   await openPlotTool(page, "filters");
@@ -574,6 +577,7 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await back();
   await expect(cardTitle(page)).toHaveText("Build a line plot");
   await expect(plots).toHaveCount(1);
+  await expect(cardButton(page, "Next")).toBeDisabled();
   await buildLinePlot(page);
   await expect(cardTitle(page)).toHaveText("One slice at a time");
 
