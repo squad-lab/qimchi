@@ -157,6 +157,13 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   },
   { id: "square", sectionId: "plots", sectionLabel: "Plots", label: "Square plots" },
   {
+    id: "histogram-log",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Color Histogram on a log scale",
+    keywords: "color range histogram counts log",
+  },
+  {
     id: "closed-plots",
     sectionId: "plots",
     sectionLabel: "Plots",
@@ -787,6 +794,17 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
                 label="Square plots"
                 checked={settings.plots.squarify}
                 onChange={(on) => update(["plots", "squarify"], on)}
+              />
+            </Field>
+            <Field
+              label="Color Histogram on a log scale"
+              description="Use a logarithmic count scale so small groups remain visible beside large peaks. The histogram's Log button controls the same setting."
+              inline
+            >
+              <Toggle
+                label="Color Histogram on a log scale"
+                checked={settings.plots.colorHistogramLogCounts}
+                onChange={(on) => update(["plots", "colorHistogramLogCounts"], on)}
               />
             </Field>
 

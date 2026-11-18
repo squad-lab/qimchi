@@ -6,6 +6,8 @@ export type PlotAppearanceSettings = {
   hmap?: {
     colorscale: string;
     rangecolor?: [number, number] | null;
+    /** Absolute color-range values used while the range is locked. */
+    rangevalues?: [number, number] | null;
   };
   line: {
     mode: string;

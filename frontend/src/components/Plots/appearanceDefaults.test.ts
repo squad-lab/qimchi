@@ -36,7 +36,7 @@ describe("appearance overrides", () => {
     expect(effective.x.maj.showgrid).toBe(true);
   });
 
-  it("keeps a plot's own colour range, which has no default", () => {
+  it("keeps a plot's own color range, which has no default", () => {
     const overrides = { hmap: { rangecolor: [10, 90] } };
 
     expect(

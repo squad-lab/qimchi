@@ -44,6 +44,8 @@ export interface UserSettings {
     lineCutMarkerStep: number;
     /** Maximum number of closed plots retained for reopening. */
     closedPlotsLimit: number;
+    /** Whether the color histogram's bars use a log scale. */
+    colorHistogramLogCounts: boolean;
   };
   explorer: {
     sortBy: ExplorerSort;
@@ -92,6 +94,7 @@ export const FACTORY_SETTINGS: UserSettings = {
     lineCutDirection: "horizontal",
     lineCutMarkerStep: 5,
     closedPlotsLimit: 25,
+    colorHistogramLogCounts: true,
   },
   explorer: { sortBy: "timestamp", timeZone: "utc" },
   live: { autoAddToBasket: true, minRefreshMs: 300 },

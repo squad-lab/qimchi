@@ -6,6 +6,7 @@ export const FACTORY_APPEARANCE_SETTINGS: PlotAppearanceSettings = {
   hmap: {
     colorscale: "viridis",
     rangecolor: null,
+    rangevalues: null,
   },
   line: {
     mode: "lines+markers",
