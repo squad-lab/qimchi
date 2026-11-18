@@ -444,6 +444,7 @@ def asyncio_exception_handler(loop: asyncio.AbstractEventLoop, context: dict) ->
 _QUIET_PATHS = (
     "/health",
     "/load-live/",
+    "/plot/",
     "/transform-plot",
     "/telemetry/",
     "/diagnostics/",

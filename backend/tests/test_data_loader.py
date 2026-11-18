@@ -983,8 +983,8 @@ async def test_finished_live_fetches_are_not_kept(monkeypatch):
     assert "m-old" not in data_loader._live_polls
     assert "m-old" in data_loader._live_poll_results
 
-    await asyncio.sleep(0.06)
-    await data_loader.load_data_async("memory://m-new")
+    # The result expires without requiring another poll.
+    await asyncio.sleep(0.1)
     assert "m-old" not in data_loader._live_poll_results
 
 
