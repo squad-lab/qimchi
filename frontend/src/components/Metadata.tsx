@@ -27,18 +27,19 @@ import { searchMetadata, type MetadataMatch } from "../utils/metadataSearch";
 // Dataset-defined metadata sections, ordered by the backend.
 type Metadata = Record<string, unknown>;
 
-// Sections that are habitually huge, so they open collapsed regardless of
-// which acquisition tool wrote them.
+// Open large metadata sections collapsed.
 const BULKY_META_KEYS = new Set([
   "Instruments Snapshot",
   "QCoDeS Metadata",
   "snapshot",
   "Snapshot",
   "instruments",
+  "Instruments",
+  "Pulse Program",
 ]);
 
-// Qanary stores parameters as `{value, unit, label}`.
-const PARAMETERS_SNAPSHOT_KEY = "Parameters Snapshot";
+// Pinnable parameters use `{value, unit, label}` in Qanary snapshots and Elicit gates.
+const PINNABLE_META_KEYS = new Set(["Parameters Snapshot", "Gates"]);
 
 const isParameterEntry = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value) && "value" in value;
@@ -734,7 +735,7 @@ const MetadataCard = memo(
                         displayObjectSize={true}
                         collapsed={BULKY_META_KEYS.has(key) ? 0 : 2}
                       >
-                        {key === PARAMETERS_SNAPSHOT_KEY && (
+                        {PINNABLE_META_KEYS.has(key) && (
                           <JsonView.Copied
                             render={(props, { value: node, keyName, parentValue }) => {
                               const { onClick, style } = props as {
@@ -783,7 +784,7 @@ const MetadataCard = memo(
                         )}
                       </JsonView>
                     ) : (
-                      <div className="mt-0.5 font-mono text-xs break-all text-gray-700">
+                      <div className="mt-0.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-gray-700">
                         {parsedValue === "" || parsedValue === null ? (
                           <span className="text-gray-400">empty</span>
                         ) : (

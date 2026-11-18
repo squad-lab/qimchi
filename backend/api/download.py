@@ -31,6 +31,7 @@ from .data_loader import (
     resolve_to_disk_path,
 )
 from .dirtree import qcodes_run_day
+from .elicit import encode_dataset as encode_elicit_dataset
 from .logger import logger
 
 # Local imports
@@ -180,6 +181,7 @@ def _write_qcodes_netcdf(db_path: Path, run_id: int, target: Path) -> str | None
 
 def _write_netcdf(dataset, target: Path) -> None:
     """Write a dataset as NetCDF, turning what NetCDF cannot store into what it can."""
+    dataset = encode_elicit_dataset(dataset)
     dataset.attrs = {
         key: _netcdf_attr(value)
         for key, value in dataset.attrs.items()

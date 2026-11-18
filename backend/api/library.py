@@ -393,7 +393,7 @@ def library_metadata(dataset_path: Path | str, dataset_uuid: str | None = None) 
 
 
 # Increment when loader changes require invalidating cached /load-attrs/ payloads.
-_ATTRS_CACHE_VERSION = 2
+_ATTRS_CACHE_VERSION = 3
 
 
 def _fingerprint(path: str) -> str | None:
