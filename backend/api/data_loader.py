@@ -1569,18 +1569,32 @@ class LiveMemoryProvider:
             forget_live_rows(measurement_id)
 
         disk_path = self.resolve_disk_path(ref)
-        path = Path(disk_path)
-        if not path.exists():
-            raise DatasetResolutionError(
-                f"Resolved disk path does not exist for {measurement_id}: {path}"
-            )
-        fmt = _detect_filesystem_format(path)
-        dataset = _load_xarray_dataset(path, fmt)
-        dataset, fmt = _prepare_quantify_dataset(dataset, fmt)
+        if "#" in disk_path:
+            # Load a specific group, such as a measurement in an Elicit file.
+            loaded = _select_provider(disk_path).load_sync(disk_path)
+            if loaded.kind != "dataset":
+                raise DatasetKindMismatchError(
+                    f"Disk path of {measurement_id} is not a dataset: {disk_path}"
+                )
+            dataset, fmt, actual_path = loaded.obj, loaded.format, disk_path
+        else:
+            path = Path(disk_path)
+            if not path.exists():
+                raise DatasetResolutionError(
+                    f"Resolved disk path does not exist for {measurement_id}: {path}"
+                )
+            fmt = _detect_filesystem_format(path)
+            dataset = _load_xarray_dataset(path, fmt)
+            actual_path = _sole_datatree_group(dataset, path, fmt)
+            if actual_path is not None:
+                dataset = DataTreeProvider().load_sync(actual_path).obj
+            else:
+                dataset, fmt = _prepare_quantify_dataset(dataset, fmt)
+                actual_path = str(path)
         _annotate_dataset(
             dataset,
             source_ref=ref,
-            actual_path=str(path),
+            actual_path=actual_path,
             loaded_from="disk",
             measurement_id=measurement_id,
             measurement_live_status=info.get("live_status"),
@@ -1590,7 +1604,7 @@ class LiveMemoryProvider:
             kind="dataset",
             obj=dataset,
             source_ref=ref,
-            actual_path=str(path),
+            actual_path=actual_path,
             format=fmt,
             loaded_from="disk",
             metadata={
