@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-/** Pinned Qanary Parameters Snapshot entries. */
+/** Parameters pinned from Qanary snapshots or Elicit gates. */
 interface PinnedParametersState {
   pinned: string[];
-  toggle: (name: string) => void;
+  /** Measurement whose values are shown in the floating window. */
+  source: string | null;
+  toggle: (name: string, source?: string) => void;
   unpin: (name: string) => void;
   clear: () => void;
 }
@@ -13,14 +15,15 @@ export const usePinnedParametersStore = create<PinnedParametersState>()(
   persist(
     (set) => ({
       pinned: [],
-      toggle: (name) =>
-        set((state) => ({
-          pinned: state.pinned.includes(name)
-            ? state.pinned.filter((pinned) => pinned !== name)
-            : [...state.pinned, name],
-        })),
+      source: null,
+      toggle: (name, source) =>
+        set((state) =>
+          state.pinned.includes(name)
+            ? { pinned: state.pinned.filter((pinned) => pinned !== name) }
+            : { pinned: [...state.pinned, name], source: source ?? state.source },
+        ),
       unpin: (name) => set((state) => ({ pinned: state.pinned.filter((p) => p !== name) })),
-      clear: () => set({ pinned: [] }),
+      clear: () => set({ pinned: [], source: null }),
     }),
     { name: "pinned-parameters" },
   ),
