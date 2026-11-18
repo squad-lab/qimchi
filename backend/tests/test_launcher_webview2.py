@@ -654,7 +654,7 @@ def test_the_debug_log_keeps_three_rolls(launcher, tmp_path, monkeypatch):
     assert "generation 4" in (tmp_path / "qimchi_debug.log.1").read_text("utf-8")
 
 
-def test_uvicorn_logs_without_its_own_time_or_colours(launcher):
+def test_uvicorn_logs_without_its_own_time_or_colors(launcher):
     config = launcher._uvicorn_log_config()
     for formatter in config["formatters"].values():
         assert "asctime" not in formatter["fmt"]

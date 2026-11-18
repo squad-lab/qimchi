@@ -919,7 +919,7 @@ async def test_an_unexpected_failure_becomes_a_response_not_a_traceback(
     assert "validator exploded" in result.message
 
 
-def test_heatmap_colour_range_does_not_leak_between_plots():
+def test_heatmap_color_range_does_not_leak_between_plots():
     def heatmap(values):
         dataset = xr.Dataset(
             {"z": (("x", "y"), values)},
@@ -1160,7 +1160,7 @@ def test_live_refresh_timing_is_written_to_the_app_log(monkeypatch):
     assert "points=250000" in line and "live plots=3" in line
 
 
-def test_a_dependent_axis_colours_the_line_by_the_sweep():
+def test_a_dependent_axis_colors_the_line_by_the_sweep():
     dataset = _shared_sweep_dataset()
 
     figure = Line({}, dataset, ["measured_gate"], ["current"]).plot().to_dict()
@@ -1169,11 +1169,11 @@ def test_a_dependent_axis_colours_the_line_by_the_sweep():
     assert trace["mode"] == "lines+markers"
     assert trace["marker"]["showscale"] is True
     # to_dict() hands numeric arrays over in Plotly's binary form.
-    colour = trace["marker"]["color"]
-    decoded = np.frombuffer(base64.b64decode(colour["bdata"]), dtype=colour["dtype"])
+    color = trace["marker"]["color"]
+    decoded = np.frombuffer(base64.b64decode(color["bdata"]), dtype=color["dtype"])
     np.testing.assert_allclose(decoded, dataset["gate"].values)
     assert "gate" in trace["marker"]["colorbar"]["title"]["text"].lower()
-    # Hover labels survive frontend marker-colour overrides.
+    # Hover labels survive frontend marker-color overrides.
     assert "%{customdata}" in trace["hovertemplate"]
     assert trace["customdata"] == ["0", "1", "2", "3"]
 

@@ -59,7 +59,7 @@ def test_regenerated_demo_files_keep_their_identity():
     assert content_uuid(demo.reveal_dataset()) == content_uuid(demo.reveal_dataset())
 
 
-def test_the_logo_lands_on_the_viridis_colours_of_the_logo():
+def test_the_logo_lands_on_the_viridis_colors_of_the_logo():
     signal = demo.logo_dataset()["signal"]
     top = signal.sel(P2=0.03, P1=0.0, method="nearest")
     bottom = signal.sel(P2=-0.03, P1=0.0, method="nearest")

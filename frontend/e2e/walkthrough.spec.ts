@@ -600,7 +600,7 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await expect(plots).toHaveCount(3);
 });
 
-test("the colour scale picker previews a scale without applying it", async ({ page }) => {
+test("the color scale picker previews a scale without applying it", async ({ page }) => {
   await mockDemoApi(page);
   await mockSettingsApi(page);
   await page.goto("/");
@@ -613,7 +613,7 @@ test("the colour scale picker previews a scale without applying it", async ({ pa
   await card(page).locator(".driver-popover-close-btn").click();
   await cardButton(page, "Keep everything").click();
 
-  const firstColour = () =>
+  const firstColor = () =>
     page.evaluate(() => {
       const gd = document.querySelector(".js-plotly-plot") as unknown as {
         _fullLayout?: { coloraxis?: { colorscale: [number, string][] } };
@@ -626,23 +626,23 @@ test("the colour scale picker previews a scale without applying it", async ({ pa
 
   await page.locator("[data-plot-id]").hover();
   await page.getByRole("button", { name: "Edit appearance" }).first().click();
-  await expect.poll(firstColour).toBe(VIRIDIS);
+  await expect.poll(firstColor).toBe(VIRIDIS);
 
   // Hover previews Plasma without persisting it.
   await page.getByRole("button", { name: "Heatmap colorscale" }).click();
   await page.getByRole("option", { name: "Plasma", exact: true }).first().hover();
-  await expect.poll(firstColour).toBe(PLASMA);
+  await expect.poll(firstColor).toBe(PLASMA);
   expect(await saved()).not.toContain("plasma");
 
   // Escape cancels the preview.
   await page.keyboard.press("Escape");
-  await expect.poll(firstColour).toBe(VIRIDIS);
+  await expect.poll(firstColor).toBe(VIRIDIS);
 
   // Keyboard navigation previews options; Enter applies the selection.
   await page.getByRole("button", { name: "Heatmap colorscale" }).focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  await expect.poll(firstColour).not.toBe(VIRIDIS);
+  await expect.poll(firstColor).not.toBe(VIRIDIS);
   expect(await saved()).not.toContain("colorscale");
   await page.keyboard.press("Enter");
   await expect.poll(saved).toContain("colorscale");

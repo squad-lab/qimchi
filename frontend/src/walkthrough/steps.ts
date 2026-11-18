@@ -323,7 +323,7 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     target: () => lastOf('[data-tour="appearance-panel"]'),
     side: "right",
     body: () => `
-      <p>Pick another colour scale, such as Balance or Cividis. Hover over one to preview it.</p>
+      <p>Pick another color scale, such as Balance or Cividis. Hover over one to preview it.</p>
       <p>You can also flip <strong>Reverse</strong>, or try the X-Axis and Y-Axis tabs.</p>
       ${tip(
         "This plot only",
