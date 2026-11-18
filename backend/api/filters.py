@@ -1548,8 +1548,8 @@ def apply_filters(
         dict: Filtered figure dict.
 
     """
-    logger.info(f"apply_filters called with filters_order: {filters_order}")
-    logger.info(f"apply_filters filters_opts: {filters_opts}")
+    logger.debug("apply_filters called with filters_order: %s", filters_order)
+    logger.debug("apply_filters filters_opts: %s", filters_opts)
 
     filt_fig = None
     if filt_fig is None and not filters_order:

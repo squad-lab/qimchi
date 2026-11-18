@@ -229,3 +229,32 @@ export const keepDecodedRows = (values: unknown): void => {
   }
 };
 
+/** Return the number of values across all rows without decoding the array. */
+export const numericLength = (values: unknown): number => {
+  if (isBinaryArraySpec(values)) {
+    const shape = (values as { shape?: unknown }).shape;
+    const dims =
+      typeof shape === "number"
+        ? [shape]
+        : Array.isArray(shape)
+          ? shape
+          : typeof shape === "string"
+            ? shape.split(",")
+            : null;
+    if (dims) return dims.map(Number).reduce((count, size) => count * (size || 0), 1);
+    const TypedArray = typedArrayFor(values.dtype) as unknown as
+      { BYTES_PER_ELEMENT: number } | undefined;
+    if (!TypedArray) return 0;
+    const padding = values.bdata.endsWith("==") ? 2 : values.bdata.endsWith("=") ? 1 : 0;
+    const bytes = (values.bdata.length * 3) / 4 - padding;
+    return Math.floor(bytes / TypedArray.BYTES_PER_ELEMENT);
+  }
+  if (!isArrayLikeValue(values) || typeof values === "string") return 0;
+  const list = values as ArrayLike<unknown>;
+  if (list.length > 0 && typeof list[0] === "object" && list[0] !== null) {
+    let count = 0;
+    for (let i = 0; i < list.length; i++) count += numericLength(list[i]);
+    return count;
+  }
+  return list.length;
+};

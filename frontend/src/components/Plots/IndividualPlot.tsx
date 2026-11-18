@@ -7,6 +7,7 @@ import { useToast } from "../../hooks/useToast";
 import { usePlotStore } from "../../stores/plotStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { withSavedTransforms } from "../../utils/savedTransforms";
+import { numericLength } from "../../utils/numericArrays";
 import {
   createLiveRefreshRecorder,
   markLivePlotActive,
@@ -48,17 +49,7 @@ type PlotLiveStatus = "live" | "paused" | "error" | "completed";
 /** Count the points represented by the first trace. */
 const pointsInPlot = (plot: PlotlyJSON | null): number => {
   const trace = plot?.data?.[0] as { z?: unknown; x?: unknown } | undefined;
-  const shape = (trace?.z as { shape?: string } | undefined)?.shape;
-  if (typeof shape === "string") {
-    return shape
-      .split(",")
-      .map((part) => Number(part.trim()))
-      .filter((n) => Number.isFinite(n) && n > 0)
-      .reduce((product, n) => product * n, 1);
-  }
-  if (Array.isArray(trace?.z)) return (trace.z as unknown[]).flat().length;
-  if (Array.isArray(trace?.x)) return (trace.x as unknown[]).length;
-  return 0;
+  return numericLength(trace?.z ?? trace?.x);
 };
 
 const IndividualPlot: React.FC<IndividualPlotProps> = ({

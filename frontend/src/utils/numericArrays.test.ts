@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { numeric2DExtent, numericExtent, toNumeric2DArray, toNumericArray } from "./numericArrays";
+import { describe, expect, it, vi } from "vitest";
+import {
+  numeric2DExtent,
+  numericExtent,
+  numericLength,
+  toNumeric2DArray,
+  toNumericArray,
+} from "./numericArrays";
 
 // Reference implementations from the previous PlotWrapper code.
 const isArrayLikeValueRef = (value: unknown): boolean => {
@@ -238,5 +244,35 @@ describe("numericArrays", () => {
         expect(toNumeric2DArray(z)).toEqual(toNumeric2DArrayRef(z));
       }
     }
+  });
+});
+
+describe("numericLength", () => {
+  const binary = (values: number[], shape?: unknown) => {
+    const bytes = new Uint8Array(new Float64Array(values).buffer);
+    return { dtype: "f8", bdata: btoa(String.fromCharCode(...bytes)), shape };
+  };
+
+  it("counts a binary array without decoding it", () => {
+    const decode = vi.spyOn(globalThis, "atob");
+    expect(numericLength(binary([1, 2, 3]))).toBe(3);
+    expect(numericLength(binary([1, 2, 3, 4, 5, 6], "2, 3"))).toBe(6);
+    expect(numericLength(binary([1, 2, 3, 4], [2, 2]))).toBe(4);
+    expect(decode).not.toHaveBeenCalled();
+    decode.mockRestore();
+  });
+
+  it("counts plain, typed and nested arrays", () => {
+    expect(numericLength([1, 2, NaN])).toBe(3);
+    expect(numericLength(new Float32Array(5))).toBe(5);
+    expect(
+      numericLength([
+        [1, 2],
+        [3, 4],
+        [5, 6],
+      ]),
+    ).toBe(6);
+    expect(numericLength(undefined)).toBe(0);
+    expect(numericLength("text")).toBe(0);
   });
 });

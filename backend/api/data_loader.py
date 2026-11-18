@@ -149,6 +149,12 @@ def _forget_live_poll(measurement_id: str, poll: "asyncio.Task[LoadedData]") -> 
         del _live_polls[measurement_id]
 
 
+def _expire_live_poll_result(measurement_id: str, fetched_at: float) -> None:
+    entry = _live_poll_results.get(measurement_id)
+    if entry is not None and entry[0] == fetched_at:
+        del _live_poll_results[measurement_id]
+
+
 def _live_poll_window() -> float:
     """How long one live fetch may be reused for, in seconds."""
     try:
@@ -1771,7 +1777,12 @@ class LiveMemoryProvider:
 
         # One cancelled caller must not cancel the shared fetch.
         loaded = await asyncio.shield(poll)
-        _live_poll_results[measurement_id] = (time.monotonic(), loaded)
+        fetched_at = time.monotonic()
+        _live_poll_results[measurement_id] = (fetched_at, loaded)
+        # Expire the result when its reuse window closes, even without another poll.
+        asyncio.get_running_loop().call_later(
+            window, _expire_live_poll_result, measurement_id, fetched_at
+        )
         return _with_own_attrs(loaded)
 
     async def _fetch(self, ref: str) -> LoadedData:

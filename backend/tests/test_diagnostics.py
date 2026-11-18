@@ -148,6 +148,9 @@ def test_polling_is_left_out_of_the_access_log_unless_it_fails():
 
     assert not quiet.filter(_access_record("/health", 200))
     assert not quiet.filter(_access_record("/transform-plot", 200))
+    assert not quiet.filter(_access_record("/plot/", 200))
+    assert quiet.filter(_access_record("/plot/", 500))
+    assert quiet.filter(_access_record("/plot-contexts/release", 200))
     assert quiet.filter(_access_record("/health", 500))
     assert quiet.filter(_access_record("/load/", 200))
 
