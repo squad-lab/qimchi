@@ -30,6 +30,8 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { useToast } from "../hooks/useToast";
 import { saveTextFile } from "../utils/saveTextFile";
 import Tooltip from "./Tooltip";
+import Segmented from "./Segmented";
+import { localUtcOffset } from "../utils/explorerTime";
 import UpdatesPanel from "./UpdatesPanel";
 import LogBundlePanel from "./LogBundlePanel";
 import { useUpdateStore } from "../stores/updateStore";
@@ -105,6 +107,13 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { id: "zoom", sectionId: "general", sectionLabel: "General", label: "Zoom" },
   { id: "plot-width", sectionId: "plots", sectionLabel: "Plots", label: "Plot width" },
   { id: "sort", sectionId: "explorer", sectionLabel: "Explorer", label: "Sort by" },
+  {
+    id: "time-zone",
+    sectionId: "explorer",
+    sectionLabel: "Explorer",
+    label: "Show times in",
+    keywords: "utc local time zone timestamp date clock",
+  },
   {
     id: "auto-add",
     sectionId: "live",
@@ -420,41 +429,6 @@ const Toggle = ({
     />
     <span className="qimchi-toggle w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></span>
   </label>
-);
-
-const Segmented = <T extends string | number>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (value: T) => void;
-  label: string;
-}) => (
-  <div
-    role="radiogroup"
-    aria-label={label}
-    className="flex w-full rounded-md border border-gray-300"
-  >
-    {options.map((option, index) => (
-      <button
-        key={String(option.value)}
-        type="button"
-        role="radio"
-        aria-checked={value === option.value}
-        onClick={() => onChange(option.value)}
-        className={`min-w-0 flex-1 px-3 py-1 text-sm ${index > 0 ? "border-l border-gray-300" : ""} ${
-          value === option.value
-            ? "bg-blue-600 text-white"
-            : "text-gray-700 hover:bg-gray-100 qimchi-dark-hover-plain"
-        }`}
-      >
-        {option.label}
-      </button>
-    ))}
-  </div>
 );
 
 const Checkboxes = <T extends string>({
@@ -874,6 +848,20 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
                   </option>
                 ))}
               </select>
+            </Field>
+            <Field
+              label="Show times in"
+              description="Choose the time zone used beside each measurement. QCoDeS runs are grouped by UTC date, so UTC times always match their date group."
+            >
+              <Segmented
+                label="Show times in"
+                value={settings.explorer.timeZone}
+                options={[
+                  { value: "utc", label: "UTC" },
+                  { value: "local", label: `Local time (${localUtcOffset()})` },
+                ]}
+                onChange={(timeZone) => update(["explorer", "timeZone"], timeZone)}
+              />
             </Field>
           </>
         );

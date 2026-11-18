@@ -8,7 +8,7 @@ it sorts by.
 
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -63,10 +63,26 @@ class TestMemoryDatasetNode:
             "abc-123", _entry(disk_path="C:/nowhere/missing.zarr")
         )
 
-        assert (
-            node["timestamp"]
-            == datetime.fromisoformat("2026-09-11T10:00:00").isoformat()
+        started = datetime.fromisoformat("2026-09-11T10:00:00").astimezone()
+        assert node["timestamp"] == started.isoformat()
+
+    def test_a_start_time_with_a_time_zone_is_kept_as_it_is(self):
+        node = dirtree._memory_dataset_node(
+            "abc-123", _entry(started_at="2026-09-11T10:00:00+05:30")
         )
+
+        assert node["timestamp"] == "2026-09-11T10:00:00+05:30"
+        assert (
+            node["lastModified"]
+            == datetime(2026, 9, 11, 4, 30, tzinfo=timezone.utc).timestamp()
+        )
+
+    def test_a_start_time_without_a_time_zone_is_read_as_local_time(self):
+        node = dirtree._memory_dataset_node("abc-123", _entry())
+
+        local = datetime(2026, 9, 11, 10, 0).astimezone()
+        assert datetime.fromisoformat(node["timestamp"]) == local
+        assert datetime.fromisoformat(node["timestamp"]).tzinfo is not None
 
     def test_falls_back_to_now_when_nothing_else_is_known(self):
         node = dirtree._memory_dataset_node("abc-123", _entry(started_at=None))

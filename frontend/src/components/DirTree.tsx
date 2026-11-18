@@ -83,6 +83,7 @@ import RibbonFlyout from "./Plots/RibbonFlyout";
 import { BasketItem } from "./Basket";
 import { useShortcut } from "../hooks/useGlobalShortcuts";
 import { useSettingsStore } from "../stores/settingsStore";
+import { explorerTimeTooltip, formatExplorerTime } from "../utils/explorerTime";
 import {
   detectDatasetKind,
   isDatasetNode,
@@ -153,19 +154,6 @@ interface DirTreeProps {
 // CSS rule (see .qimchi-row-meta in index.css) rather than a context, so the
 // row component stays untouched by the width state.
 const WIDE_LAYOUT_MIN_WIDTH = 640;
-
-// Fixed-width, locale-independent stamp: the column is a scan-and-compare aid,
-// so a stable "2026-03-14 08:32" beats a localised string that changes length
-// with the month name and gets truncated mid-word.
-const pad = (value: number) => String(value).padStart(2, "0");
-
-const formatRowTimestamp = (timestamp?: Date) => {
-  if (!timestamp || Number.isNaN(timestamp.getTime())) return "";
-  const date = `${timestamp.getFullYear()}-${pad(timestamp.getMonth() + 1)}-${pad(
-    timestamp.getDate(),
-  )}`;
-  return `${date} ${pad(timestamp.getHours())}:${pad(timestamp.getMinutes())}`;
-};
 
 const DirTree = ({
   path,
@@ -2198,6 +2186,7 @@ const TreeItemComponent = ({
   const isDatasetLeafNode = isDatasetNode(nodeData) && !isSqliteContainerNode;
   const datasetKind = detectDatasetKind(nodeData.path, nodeData.tags);
   const displayName = isDatasetLeafNode ? formatQanaryDatasetName(nodeData.name) : nodeData.name;
+  const timeZone = useSettingsStore((state) => state.settings.explorer.timeZone);
   // Library (heart/trash) state for this node, keyed by normalized path.
   const libState = useLibraryStore((s) => s.statesByPath[normalizePath(nodeData.path)]);
   // Inside a trashed folder: shown as trashed, but only the folder can restore it.
@@ -2550,8 +2539,11 @@ const TreeItemComponent = ({
           being hidden behind the Metadata panel. Shown by CSS when the DirTree
           root carries .qimchi-dirtree-wide. */}
       <div className="qimchi-row-meta shrink-0 items-center pr-3 text-xs text-gray-500 tabular-nums">
-        <span className="w-40 whitespace-nowrap text-right">
-          {formatRowTimestamp(nodeData.timestamp)}
+        <span
+          className="w-40 whitespace-nowrap text-right"
+          title={explorerTimeTooltip(nodeData.timestamp)}
+        >
+          {formatExplorerTime(nodeData.timestamp, timeZone)}
         </span>
       </div>
 

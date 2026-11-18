@@ -7,6 +7,7 @@ import {
 export type ThemePreference = "system" | "light" | "dark";
 export type PlotWidthPercent = 33 | 50 | 66 | 100;
 export type ExplorerSort = "name" | "timestamp" | "size" | "chrono";
+export type ExplorerTimeZone = "utc" | "local";
 export type ExportFormat = "png" | "svg";
 export type ExportVariant = "light" | "dark";
 /** Which plots adding a measurement creates. */
@@ -46,6 +47,8 @@ export interface UserSettings {
   };
   explorer: {
     sortBy: ExplorerSort;
+    /** Time zone of the dates and times shown in the Explorer. */
+    timeZone: ExplorerTimeZone;
   };
   live: {
     autoAddToBasket: boolean;
@@ -90,7 +93,7 @@ export const FACTORY_SETTINGS: UserSettings = {
     lineCutMarkerStep: 5,
     closedPlotsLimit: 25,
   },
-  explorer: { sortBy: "timestamp" },
+  explorer: { sortBy: "timestamp", timeZone: "utc" },
   live: { autoAddToBasket: true, minRefreshMs: 300 },
   export: { formats: ["png", "svg"], variants: ["light", "dark"], scale: null, folder: null },
   desktop: { checkForUpdates: true, previewReleases: false },
@@ -113,6 +116,7 @@ const ENUM_LEAVES: Record<string, readonly unknown[]> = {
   "general.theme": ["system", "light", "dark"],
   "general.plotWidth": PLOT_WIDTHS,
   "explorer.sortBy": ["name", "timestamp", "size", "chrono"],
+  "explorer.timeZone": ["utc", "local"],
   "plots.plottingBehaviour": ["heatmapOrLine", "both", "none"],
   "plots.lineCutDirection": ["horizontal", "vertical", "oblique"],
   "plots.lineCutMarkerStep": LINE_CUT_MARKER_STEPS,
