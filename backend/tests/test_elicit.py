@@ -265,3 +265,29 @@ def test_a_downloaded_group_keeps_its_identity(elicit_file, tmp_path):
     assert resolve_identity(None, _load(target))[0] == uuid
 
 
+@pytest.mark.parametrize("disk_path", ["group", "file"])
+def test_an_ended_live_measurement_opens_its_group_in_the_saved_file(
+    elicit_file, monkeypatch, disk_path
+):
+    group = f"{elicit_file}#dt_path=/pinch^SPCHSH^off^SPCHSH^__DLRHSH__x"
+    monkeypatch.setattr(
+        data_loader,
+        "resolve_live_dataset",
+        lambda _m: {
+            "disk_path": group if disk_path == "group" else str(elicit_file),
+            "ws_url": "ws://localhost:9999",
+            "live_status": False,
+            "started_at": "2026-11-09T16:17:24",
+            "ended_at": "2026-11-09T16:19:09",
+        },
+    )
+
+    loaded = data_loader.load_data_sync("memory://pinch off")
+
+    assert loaded.loaded_from == "disk"
+    assert loaded.actual_path == group
+    assert loaded.obj.attrs["actual_path"] == group
+    assert list(loaded.obj.data_vars) == ["I"]
+    assert loaded.obj.attrs["elicit_md"]["gate"]["LP"]["data"] == 0.3
+
+
