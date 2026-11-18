@@ -9,9 +9,12 @@ import { usePinnedParametersStore } from "../stores/pinnedParametersStore";
 
 const MARGIN = 12;
 
-/** Show pinned Qanary parameters for the latest Basket measurement. */
+/**
+ * Show values from the measurement where the parameters were last pinned.
+ * Fall back to the newest Basket measurement when that source is unavailable.
+ */
 const PinnedParameters = ({ basketItems }: { basketItems: BasketItem[] }) => {
-  const { pinned, unpin, clear } = usePinnedParametersStore();
+  const { pinned, source, unpin, clear } = usePinnedParametersStore();
   const nodeRef = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const visible = pinned.length > 0;
@@ -41,7 +44,7 @@ const PinnedParameters = ({ basketItems }: { basketItems: BasketItem[] }) => {
   );
 
   const files = basketItems.filter((item) => item.type === "file");
-  const measurement = files[files.length - 1];
+  const measurement = files.find((item) => item.path === source) ?? files[files.length - 1];
   const path = measurement?.path;
   const names = pinned.join("\n");
   const key = `${path}\n${names}`;

@@ -768,7 +768,7 @@ const MetadataCard = memo(
                                       tabIndex={0}
                                       onClick={(event) => {
                                         event.stopPropagation();
-                                        togglePin(name);
+                                        togglePin(name, item.path);
                                       }}
                                       className={`cursor-pointer ${isPinned ? "text-blue-600" : ""}`}
                                       aria-label={isPinned ? `Unpin ${name}` : `Pin ${name}`}
