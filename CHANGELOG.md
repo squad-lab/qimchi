@@ -2,32 +2,42 @@
 
 ### v0.7.3 - Unreleased
 
-- [Feature] Plot titles identify QCoDeS runs (number and name), Quantify datasets (name and TUID), and files (name and folder). Source details sit below the title; line cuts name their axes, and long names shorten in the middle.
-- [Feature] QCoDeS image export filenames include the run number, including images saved to Notes.
-- [Feature] QCoDeS metadata shows a run summary with its experiment, sample, name and record count.
-- [Feature] Plot setups save variables, filters, sliders, appearance and width to the library or a file for reuse with other measurements. Library setups can be renamed or deleted; compatible setups also restore Composer axes.
-- [Feature] Basket cards have selection checkboxes and support Shift+Click ranges and keyboard selection with arrows, Home, End, Space and Ctrl/Cmd+A.
-- [Feature] When the Basket contains one dataset, Alt+UpArrow and Alt+DownArrow switch to the previous or next Explorer dataset.
-- [Feature] The Composer accepts multiple X fields and lets fields move between axes by dragging. Composer and plot setup requests for more than 30 plots require confirmation.
+- [Feature] Plot titles identify QCoDeS runs by number and name, Quantify datasets by name and TUID, and files by name and folder. Source details appear below the title, line cuts name their axes, and long names are shortened in the middle.
+- [Feature] Exported QCoDeS images include the run number in their filenames, including images sent to Notes.
+- [Feature] QCoDeS metadata includes a run summary with the experiment, sample, name, and record count.
+- [Feature] Plot setups save variables, filters, sliders, appearance, and width to the library or a file for reuse with other measurements. Library setups can be renamed or deleted, and compatible setups restore Composer axes.
+- [Feature] Basket cards have selection checkboxes and support Shift+Click ranges and keyboard selection with the arrow keys, Home, End, Space, and Ctrl/Cmd+A.
+- [Feature] When the Basket contains one dataset, Alt+UpArrow and Alt+DownArrow move to the previous or next Explorer dataset.
+- [Feature] The Composer supports multiple X fields and allows fields to be dragged between axes. Requests from the Composer or a plot setup that would create more than 30 plots require confirmation.
 - [Feature] Independent coordinates can be plotted as LinePlot Y or HeatMap Z values when they span the chosen axes. Dimensions without coordinates can be plotted by position.
-- [Fix] QCoDeS runs and date groups can be downloaded from the Explorer, Basket and Viewer again. Each run becomes a NetCDF file with the same axes, metadata and library marks.
+- [Feature] Elicit measurements retain names containing spaces or dollar signs and decode stored attributes, including units from Elicit analysis functions. Metadata includes the measurement name, date, duration, pinnable gate voltages, notebook code, instruments, and pulse program. Point times are shown as seconds since the first point, and downloaded groups retain Elicit-compatible names and attributes.
+- [Feature] A slider can show the mean or sample standard deviation across its dimension instead of selecting one value, for example to average repeated QCoDeS sweeps. The axis title describes the reduction, such as "Current, mean over repetition".
+- [Feature] Normalize can divide by the largest magnitude or calculate z-scores by subtracting the mean and dividing by the standard deviation. Either method can operate on a whole heat map or on each row or column. Normalized axes show "normalized" or "z-score" instead of the original unit.
+- [Feature] HeatMaps include a color histogram beside the plot, opened with Z or the button above LineCut. Its handles set the color range; values can also be entered directly or clipped to exclude the outermost 1% of points. Locking preserves the selected values as the data changes, including during live measurements. The histogram controls the same Color Range setting as the Appearance panel.
+- [Feature] Explorer times use UTC by default and can use local time through Settings. Hovering over a time shows both.
+- [Fix] QCoDeS runs and date groups can again be downloaded from the Explorer, Basket, and Viewer. Each run becomes a NetCDF file containing the same axes, metadata, and library marks.
 - [Fix] Downloaded databases include their most recent changes. Previously, a QCoDeS database downloaded during or shortly after a measurement could be missing its latest runs.
 - [Fix] QCoDeS runs from different databases open correctly at the same time. Previously, plotting or downloading runs from two databases at once could show a run from the wrong database or fail.
 - [Fix] Tooltips wrap long names without spaces.
-- [Fix] The Basket keeps a measurement selected as items are added or removed and after reload. The selected card's outline remains visible during horizontal scrolling.
+- [Fix] The Basket preserves its selection when items are added or removed and after a reload. The selected card's outline remains visible while scrolling horizontally.
 - [Fix] QCoDeS runs retain setpoint axes when values repeat. Repeated sweeps gain a `repetition` axis, and noisy 2D raster readbacks are gridded by row.
 - [Fix] Evenly stepped QCoDeS ramps recorded against time can serve as axes. Singleton axes no longer create one-row heat maps, and constant parameters sort last.
 - [Fix] Default heat maps skip axis pairs that share one sweep dimension.
 - [Fix] QCoDeS databases and date folders can be hearted, trashed and tagged in the Explorer; their runs follow those folder marks.
+- [Fix] The Explorer shows and sorts by each QCoDeS run's start time. Previously, every run in a database showed the database file's modification time.
 - [Fix] Notifications expire on time while new ones arrive.
-- [Fix] NetCDF, HDF5 and Zarr files containing xarray DataTrees, including Elicit files, open as groups in the Explorer instead of as empty measurements. They keep format-specific icons, inherit file metadata, and use the group and file in plot titles. A file with one group opens that group directly.
+- [Fix] NetCDF, HDF5, and Zarr files containing xarray DataTrees, including Elicit files, open as groups in the Explorer instead of as empty measurements. Files with several groups use a tree icon and open like folders; files with one group are listed as that measurement. Groups inherit file metadata, include the group and file in plot titles, and no longer create one-row heat maps from single-value axes.
 - [Fix] DataTree groups can be hearted, trashed, tagged and noted separately or through their file, like QCoDeS runs. A group downloads as a NetCDF file with its notes and library record; downloading the container still returns the whole file.
+- [Fix] After a live measurement ends, Qimchi can open it from its group in a NetCDF, HDF5, or Zarr file. This includes Elicit measurements, which previously failed to load after ending.
+- [Fix] The pinned-parameters window keeps showing values from the measurement where they were pinned instead of switching to the newest Basket item.
 - [Fix] Hover labels use enough digits to distinguish neighbouring values in narrow sweeps. Unitless values also receive SI prefixes when needed, so a stored value such as 200 pA no longer displays as 0.
 - [Fix] Derivative axis titles show names containing carets, tildes or dollar signs, such as Elicit's coordinate names, instead of a typesetting error.
-- [Fix] A derivative along an axis that has the same value at every point is not applied, with a notice explaining why, instead of leaving the plot empty.
+- [Fix] Derivatives are skipped when every point on the selected axis has the same value. A notice explains why instead of leaving the plot empty.
 - [Misc] Explorer scans of folders with many Zarr stores are faster the first time.
-- [Misc] Measurement loading and plotting no longer wait behind downloads, image exports, Send to Notes or live-registry checks. Downloads also avoid recompressing data that is already compressed.
+- [Misc] Measurement loading and plotting no longer wait for downloads, image exports, Send to Notes, or live-registry checks. Downloads also avoid recompressing data that is already compressed.
 - [Misc] QCoDeS databases are read with the bundled QCoDeS 0.59, which opens databases up to schema version 9 and upgrades older ones in place.
+- [Misc] Live measurements use Qimchi-Connect 0.4. Each refresh fetches only new rows and the row currently in progress instead of the entire measurement.
+- [Misc] The Appearance panel marks Color Range for deprecation in favor of the plot's Color histogram.
 - [Misc] The desktop apps and the Docker image run on Python 3.14. Running from source still works with Python 3.13.
 - [Misc] Citation metadata includes the Zenodo DOI and Dr. Vincent Mourik as an author.
 
