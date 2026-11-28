@@ -129,6 +129,50 @@ DEFAULT_R_IN_CORRECTION_OPTS = {
     "bias_axis": "x",
 }
 
+DEFAULT_BUTTERWORTH_OPTS = {
+    "kind": "lowpass",  # "lowpass" or "highpass"
+    "cutoff": 0.2,  # Fraction of the highest frequency the steps can show
+    "order": 4,
+    "axis": "x",  # "x", "y" or "both" (heat maps only)
+}
+
+DEFAULT_FFT_OPTS = {
+    "axis": "x",  # "x", "y" or "both" (heat maps only)
+    "window": "hann",  # "hann" or "none"
+    "remove_mean": True,
+}
+
+DEFAULT_SOBEL_OPTS = {
+    "direction": "magnitude",  # "magnitude", "x" or "y"
+}
+
+DEFAULT_RADON_OPTS = {
+    "show": "lines",  # "lines" or "sinogram"
+    "lines": 1,
+}
+
+DEFAULT_STRUCTURE_TENSOR_OPTS = {
+    "show": "orientation",  # "orientation" or "coherence"
+    "sigma": 2.0,  # Averaging window, in grid steps
+}
+
+# Set when x and y no longer hold the measurement's coordinates, e.g. after an FFT.
+NEW_AXES_META_KEY = "qimchi_new_axes"
+DETECTED_LINE_SHAPE_NAME = "qimchi-detected-line"
+DETECTED_LINES_ANNOTATION_NAME = "qimchi-detected-lines"
+RADON_MAX_SIDE = 256
+RADON_ANGLE_STEP = 0.5  # degrees
+# Minimum line length relative to the longest measurable line at the same angle.
+RADON_MIN_LENGTH = 0.7
+# Exclude this many grid steps next to unmeasured regions, where derivatives can jump.
+RADON_EDGE_STEPS = 3
+# Lines weaker than this share of the strongest are left out.
+RADON_WEAKEST = 0.3
+# Below this, a point has no clear line direction.
+MIN_COHERENCE = 0.3
+# How far the most common direction must stand above the average to be reported.
+DIRECTION_PROMINENCE = 4.0
+
 # Supported resistance units in ohms.
 _RESISTANCE_UNITS = {"Ω": 1.0, "kΩ": 1e3, "MΩ": 1e6, "GΩ": 1e9}
 
@@ -1501,9 +1545,758 @@ class RInCorrection(Filter):
         )
 
 
+def _sorted_and_even(
+    values: np.ndarray, data: np.ndarray, axis: int
+) -> tuple[np.ndarray, np.ndarray, bool] | None:
+    """
+    Sort along ``axis`` and resample uneven steps onto a regular grid.
+
+    Return ``None`` if the axis repeats a value and cannot form a one-dimensional grid.
+
+    """
+    order = np.argsort(values, kind="stable")
+    values = values[order]
+    data = np.take(data, order, axis=axis)
+    steps = np.diff(values)
+    step = float(np.median(steps))
+    if step <= 0 or np.any(steps <= 0):
+        return None
+    if not np.any(np.abs(steps - step) > 0.01 * step):
+        return values, data, False
+    grid = np.linspace(values[0], values[-1], values.size)
+    resampled = np.apply_along_axis(
+        lambda line: np.interp(grid, values, line), axis, data
+    )
+    return grid, resampled, True
+
+
+def _filled(z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Fill unmeasured points with the mean, returning the filled map and its gaps."""
+    missing = ~np.isfinite(z)
+    if missing.any():
+        z = np.where(missing, np.nanmean(z), z)
+    return z, missing
+
+
+def _measured_block(z: np.ndarray) -> tuple[np.ndarray, tuple[slice, slice]] | None:
+    """
+    Return the measured block, filling internal gaps from the nearest point.
+
+    Cropping prevents the unmeasured part of a live map from creating a false
+    edge at the newest line.
+
+    """
+    finite = np.isfinite(z)
+    rows = np.flatnonzero(finite.any(axis=1))
+    cols = np.flatnonzero(finite.any(axis=0))
+    if rows.size == 0:
+        return None
+    block = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+    values = z[block]
+    gaps = ~np.isfinite(values)
+    if gaps.any():
+        from scipy.ndimage import distance_transform_edt
+
+        _, (near_rows, near_cols) = distance_transform_edt(gaps, return_indices=True)
+        values = values[near_rows, near_cols]
+    return values, block
+
+
+def _placed(
+    values: np.ndarray, block: tuple[slice, slice], z: np.ndarray
+) -> np.ndarray:
+    """Place a filtered block in an array shaped like ``z``, leaving gaps unmeasured."""
+    result = np.full(z.shape, np.nan)
+    result[block] = values
+    result[~np.isfinite(z)] = np.nan
+    return result
+
+
+def _window(kind: str, n: int) -> np.ndarray:
+    return np.hanning(n) if kind == "hann" else np.ones(n)
+
+
+def _amplitude_spectrum(
+    data: np.ndarray, step: float, axis: int, window: str, remove_mean: bool
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return a one-sided spectrum scaled to preserve a sine wave's amplitude."""
+    data = np.moveaxis(data, axis, -1)
+    n = data.shape[-1]
+    if remove_mean:
+        data = data - data.mean(axis=-1, keepdims=True)
+    weights = _window(window, n)
+    spectrum = np.abs(np.fft.rfft(data * weights, axis=-1)) * 2 / weights.sum()
+    # The zero and Nyquist frequencies have no mirror image to fold in.
+    spectrum[..., 0] /= 2
+    if n % 2 == 0:
+        spectrum[..., -1] /= 2
+    return np.fft.rfftfreq(n, d=step), np.moveaxis(spectrum, -1, axis)
+
+
+def _sobel_steps(z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return Sobel gradients along x and y as changes per grid step."""
+    from scipy.ndimage import sobel
+
+    # The kernel spans two steps and weights its rows 1, 2, 1, so it counts 8 per step.
+    return sobel(z, axis=1, mode="nearest") / 8, sobel(z, axis=0, mode="nearest") / 8
+
+
+def _line_direction(jxx, jxy, jyy):
+    """Calculate line directions in radians from the structure-tensor terms."""
+    across = 0.5 * np.arctan2(2 * jxy, jxx - jyy)
+    # Lines run at right angles to the strongest change.
+    return (across + np.pi) % np.pi - np.pi / 2
+
+
+def _dominant_direction(
+    angles: np.ndarray, weights: np.ndarray, bin_degrees: float = 1.0
+) -> float | None:
+    """Return the dominant direction, treating angles 180 deg apart as equivalent."""
+    keep = np.isfinite(angles) & np.isfinite(weights) & (weights > 0)
+    if not keep.any():
+        return None
+    angles, weights = angles[keep], weights[keep]
+    bins = int(round(180 / bin_degrees))
+    index = np.floor((angles + np.pi / 2) / np.pi * bins).astype(int) % bins
+    histogram = np.bincount(index, weights=weights, minlength=bins)
+    # Smooth around the circle, so a line split across two bins still wins.
+    histogram = histogram + np.roll(histogram, 1) + np.roll(histogram, -1)
+    if histogram.max() < DIRECTION_PROMINENCE * histogram.mean():
+        return None
+    peak = (np.argmax(histogram) + 0.5) / bins * np.pi - np.pi / 2
+    # Refine with the weighted mean of the directions near the peak.
+    offset = (angles - peak + np.pi / 2) % np.pi - np.pi / 2
+    near = np.abs(offset) <= np.deg2rad(5 * bin_degrees)
+    return float(peak + np.average(offset[near], weights=weights[near]))
+
+
+def _centered_points(shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray, int]:
+    """Return each point's column and row offsets from the image center and the largest offset."""
+    ny, nx = shape
+    rows, cols = np.indices(shape)
+    half = int(np.ceil(np.hypot(nx, ny) / 2))
+    return (cols - (nx - 1) / 2).ravel(), (rows - (ny - 1) / 2).ravel(), half
+
+
+def _line_sums(
+    i: np.ndarray, j: np.ndarray, weights: np.ndarray, angles: np.ndarray, half: int
+) -> np.ndarray:
+    """Sum the weights at ``(i, j)`` by line direction and offset."""
+    sinogram = np.empty((2 * half + 1, angles.size))
+    for k, angle in enumerate(angles):
+        distance = -i * np.sin(angle) + j * np.cos(angle)
+        bins = np.rint(distance).astype(int) + half
+        sinogram[:, k] = np.bincount(bins, weights=weights, minlength=2 * half + 1)
+    return sinogram
+
+
+def _radon(image: np.ndarray, angles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Sum ``image`` along straight lines at each direction in ``angles``.
+
+    Row ``r`` of the result holds the lines whose signed distance from the
+    image center, in grid steps, is ``offsets[r]``.
+
+    """
+    i, j, half = _centered_points(image.shape)
+    return np.arange(-half, half + 1), _line_sums(i, j, image.ravel(), angles, half)
+
+
+def _line_means(sums: np.ndarray, counts: np.ndarray, shortest: np.ndarray):
+    """Average along each line that crosses at least ``shortest`` measured points."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where((counts >= shortest) & (counts > 0), sums / counts, np.nan)
+
+
+def _strongest_lines(
+    image: np.ndarray, measured: np.ndarray, angles: np.ndarray, count: int
+) -> list[tuple[float, float]]:
+    """
+    Return up to ``count`` lines as ``(direction, offset)`` pairs, strongest first.
+
+    After selecting a line, remove its points before finding the next one so a
+    broad band cannot be detected again at another angle.
+
+    """
+    i, j, half = _centered_points(image.shape)
+    values, weights = image.ravel().copy(), measured.ravel().astype(float)
+    sums = _line_sums(i, j, values, angles, half)
+    counts = _line_sums(i, j, weights, angles, half)
+    shortest = RADON_MIN_LENGTH * counts.max(axis=0, keepdims=True)
+    found: list[tuple[float, float]] = []
+    strongest = None
+    for _ in range(count):
+        score = np.nan_to_num(np.abs(_line_means(sums, counts, shortest)))
+        row, col = np.unravel_index(np.argmax(score), score.shape)
+        peak = score[row, col]
+        if not peak > 0 or (strongest is not None and peak < RADON_WEAKEST * strongest):
+            break
+        strongest = strongest or peak
+        angle, offset = float(angles[col]), float(row - half)
+        found.append((angle, offset))
+        # Remove the full detected band before searching for another line.
+        column = score[:, col]
+        low, high = row, row
+        while low > 0 and column[low - 1] >= RADON_WEAKEST * peak:
+            low -= 1
+        while high < column.size - 1 and column[high + 1] >= RADON_WEAKEST * peak:
+            high += 1
+        width = max(row - low, high - row) + 1
+        distance = -i * np.sin(angle) + j * np.cos(angle)
+        strip = (np.abs(distance - offset) <= width) & (weights > 0)
+        sums -= _line_sums(i[strip], j[strip], values[strip], angles, half)
+        counts -= _line_sums(i[strip], j[strip], weights[strip], angles, half)
+        values[strip] = weights[strip] = 0
+    return found
+
+
+def _clip_to_grid(
+    point: np.ndarray, direction: np.ndarray, nx: int, ny: int
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Return where a line through ``point`` enters and leaves the grid bounds."""
+    t_low, t_high = -np.inf, np.inf
+    for p, d, upper in (
+        (point[0], direction[0], nx - 1),
+        (point[1], direction[1], ny - 1),
+    ):
+        if abs(d) < 1e-12:
+            if p < 0 or p > upper:
+                return None
+            continue
+        t0, t1 = sorted(((0 - p) / d, (upper - p) / d))
+        t_low, t_high = max(t_low, t0), min(t_high, t1)
+    if not t_low < t_high:
+        return None
+    return point + t_low * direction, point + t_high * direction
+
+
+class _ImageFilter(Filter):
+    """Shared helpers for filters that treat a heat map as an image."""
+
+    detected_color = "#d6247c"
+
+    def apply_1d(self):
+        raise NotImplementedError(f"{self._name} is only available for heat maps.")
+
+    def _grid_axes(self) -> tuple[np.ndarray, np.ndarray]:
+        return np.asarray(self.x_axis, dtype=float), np.asarray(
+            self.y_axis, dtype=float
+        )
+
+    def _axis_signs(self) -> tuple[float, float]:
+        """Return -1 for each axis swept from high to low, otherwise 1."""
+        x, y = self._grid_axes()
+
+        def sign(values: np.ndarray) -> float:
+            values = values[np.isfinite(values)]
+            return -1.0 if values.size > 1 and values[-1] < values[0] else 1.0
+
+        return sign(x), sign(y)
+
+    def _to_data(self, i: float, j: float) -> tuple[float, float]:
+        """Map grid indices to the heat map's x and y values."""
+        x, y = self._grid_axes()
+        return (
+            float(np.interp(i, np.arange(x.size), x)),
+            float(np.interp(j, np.arange(y.size), y)),
+        )
+
+    def _slope(self, start: np.ndarray, end: np.ndarray) -> str:
+        """Format the data slope of the segment between two grid points."""
+        x0, y0 = self._to_data(*start)
+        x1, y1 = self._to_data(*end)
+        if abs(x1 - x0) <= 1e-12 * max(abs(x0), abs(x1), 1.0):
+            return "vertical"
+        # Keep the units as the axes show them, e.g. 0.5 mV/V.
+        number = f"{(y1 - y0) / (x1 - x0):.3g}"
+        y_unit, x_unit = self.y_definition["unit"], self.x_definition["unit"]
+        if y_unit and x_unit:
+            return f"{number} {y_unit}/{x_unit}"
+        if x_unit:
+            return f"{number} {render_unit(inverse_unit(x_unit))}"
+        return f"{number} {y_unit}".strip()
+
+    def _report(self, lines: list[str]) -> None:
+        self.new_fig.add_annotation(
+            x=0.98,
+            y=0.98,
+            xref="paper",
+            yref="paper",
+            xanchor="right",
+            yanchor="top",
+            align="left",
+            name=DETECTED_LINES_ANNOTATION_NAME,
+            text="<br>".join(lines),
+            showarrow=False,
+            font=dict(size=13, color=self.detected_color),
+            bgcolor="white",
+        )
+
+    def _mark_new_axes(self) -> None:
+        """Record that x and y no longer map to the measurement's coordinates."""
+        meta = dict(self.new_fig.layout.meta or {})
+        meta[NEW_AXES_META_KEY] = True
+        meta.pop(ROTATION_META_KEY, None)
+        self.new_fig.update_layout(meta=meta)
+
+
+class FourierTransform(_ImageFilter):
+    def __init__(self, figure: dict, num_axes: int, options: dict = None) -> None:
+        """Initialize an amplitude spectrum along one or both axes."""
+        super().__init__(figure, num_axes, options)
+        self.axis = _safe_init(options, "axis", DEFAULT_FFT_OPTS["axis"])
+        self.window = _safe_init(options, "window", DEFAULT_FFT_OPTS["window"])
+        self.remove_mean = bool(
+            _safe_init(options, "remove_mean", DEFAULT_FFT_OPTS["remove_mean"])
+        )
+
+    @staticmethod
+    def _frequency(definition: dict[str, str]) -> dict[str, str]:
+        return axis_definition(
+            f"Frequency along {definition['label']}",
+            render_unit(inverse_unit(definition["unit"])),
+        )
+
+    @staticmethod
+    def _amplitude(definition: dict[str, str]) -> dict[str, str]:
+        return axis_definition(f"{definition['label']} amplitude", definition["unit"])
+
+    def _even(self, values, data, axis, definition) -> tuple | None:
+        """Sort and evenly space one axis, warning when it cannot be used."""
+        if values.size < 4:
+            self.warnings.append(
+                f"The FFT needs at least four points along {definition['label']}, "
+                "so it is not applied yet."
+            )
+            return None
+        result = _sorted_and_even(values, data, axis)
+        if result is None:
+            self.warnings.append(
+                f"The FFT needs unique values along {definition['label']}, "
+                "but some values repeat, so the filter was skipped."
+            )
+            return None
+        if result[2]:
+            self.warnings.append(
+                f"The steps along {definition['label']} are uneven, so the data "
+                "was resampled onto an even grid for the FFT."
+            )
+        return result
+
+    def apply_1d(self):
+        x, y = self._grid_axes()
+        keep = np.isfinite(x) & np.isfinite(y)
+        even = self._even(x[keep], y[keep], 0, self.x_definition)
+        if even is None:
+            return
+        x, y, _ = even
+        frequencies, amplitude = _amplitude_spectrum(
+            y, x[1] - x[0], 0, self.window, self.remove_mean
+        )
+        self.new_fig.data[0].x = frequencies
+        self.new_fig.data[0].y = amplitude
+        set_figure_axis_definition(
+            self.new_fig, "x", self._frequency(self.x_definition)
+        )
+        set_figure_axis_definition(
+            self.new_fig, "y", self._amplitude(self.y_definition)
+        )
+        self._mark_new_axes()
+
+    def apply_2d(self):
+        along = {"x": ("x",), "y": ("y",)}.get(self.axis, ("x", "y"))
+        for axis in along:
+            if figure_axis_is_dependent(self.figure, axis):
+                label = (self.x_definition if axis == "x" else self.y_definition)[
+                    "label"
+                ]
+                self.warnings.append(
+                    f"The FFT requires a swept axis; '{label}' is measured data, "
+                    "so the filter was skipped."
+                )
+                return
+
+        x, y = self._grid_axes()
+        z = np.asarray(self.z_axis, dtype=float)
+        # Leave out lines a live measurement has not reached yet.
+        rows = np.isfinite(z).any(axis=1)
+        cols = np.isfinite(z).any(axis=0)
+        z, x, y = z[np.ix_(rows, cols)], x[cols], y[rows]
+        z, missing = _filled(z)
+
+        if "x" in along:
+            even = self._even(x, z, 1, self.x_definition)
+            if even is None:
+                return
+            x, z, _ = even
+        if "y" in along:
+            even = self._even(y, z, 0, self.y_definition)
+            if even is None:
+                return
+            y, z, _ = even
+        if missing.any():
+            self.warnings.append(
+                f"{int(missing.sum())} unmeasured points were filled with the mean "
+                "for the FFT."
+            )
+
+        if along == ("x",):
+            x, z = _amplitude_spectrum(z, x[1] - x[0], 1, self.window, self.remove_mean)
+        elif along == ("y",):
+            y, z = _amplitude_spectrum(z, y[1] - y[0], 0, self.window, self.remove_mean)
+        else:
+            if self.remove_mean:
+                z = z - z.mean()
+            weights = np.outer(
+                _window(self.window, y.size), _window(self.window, x.size)
+            )
+            spectrum = np.abs(np.fft.fft2(z * weights)) * 2 / weights.sum()
+            # Only points that are their own mirror image keep their whole height.
+            for row in {0, z.shape[0] // 2 if z.shape[0] % 2 == 0 else 0}:
+                for col in {0, z.shape[1] // 2 if z.shape[1] % 2 == 0 else 0}:
+                    spectrum[row, col] /= 2
+            z = np.fft.fftshift(spectrum)
+            x = np.fft.fftshift(np.fft.fftfreq(x.size, d=x[1] - x[0]))
+            y = np.fft.fftshift(np.fft.fftfreq(y.size, d=y[1] - y[0]))
+
+        self.new_fig.data[0].x = x
+        self.new_fig.data[0].y = y
+        for axis in along:
+            definition = self.x_definition if axis == "x" else self.y_definition
+            set_figure_axis_definition(self.new_fig, axis, self._frequency(definition))
+        self._hmap_update(z, fil="FFT", definition=self._amplitude(self.z_definition))
+        self._mark_new_axes()
+
+
+def _butterworth(
+    data: np.ndarray, axis: int, kind: str, cutoff: float, order: int
+) -> np.ndarray:
+    """Filter forwards and backwards along ``axis``, so features do not shift."""
+    from scipy.signal import butter, sosfiltfilt
+
+    sos = butter(order, cutoff, btype=kind, output="sos")
+    padlen = min(3 * (2 * len(sos) + 1), data.shape[axis] - 1)
+    return sosfiltfilt(sos, data, axis=axis, padlen=padlen)
+
+
+def _evenly_stepped(values: np.ndarray) -> bool:
+    steps = np.diff(np.asarray(values, dtype=float))
+    step = np.median(steps)
+    return bool(step != 0 and np.all(np.abs(steps - step) <= 0.01 * abs(step)))
+
+
+class Butterworth(Filter):
+    def __init__(self, figure: dict, num_axes: int, options: dict = None) -> None:
+        """Initialize a Butterworth low- or high-pass filter."""
+        super().__init__(figure, num_axes, options)
+        opts = DEFAULT_BUTTERWORTH_OPTS
+        self.kind = (
+            "highpass"
+            if _safe_init(options, "kind", opts["kind"]) == "highpass"
+            else "lowpass"
+        )
+        self.cutoff = min(
+            0.999, max(0.001, float(_safe_init(options, "cutoff", opts["cutoff"])))
+        )
+        self.order = min(10, max(1, int(_safe_init(options, "order", opts["order"]))))
+        self.axis = _safe_init(options, "axis", opts["axis"])
+
+    def _usable(self, values: np.ndarray, size: int, definition: dict) -> bool:
+        if size < 4:
+            self.warnings.append(
+                f"The Butterworth filter needs at least four points along "
+                f"{definition['label']}, so it is not applied yet."
+            )
+            return False
+        if not _evenly_stepped(values):
+            self.warnings.append(
+                f"The steps along {definition['label']} are uneven, and the "
+                "Butterworth filter treats them as even."
+            )
+        return True
+
+    def apply_1d(self):
+        y = np.asarray(self.y_axis, dtype=float)
+        measured = np.isfinite(y)
+        if not self._usable(self.x_axis, int(measured.sum()), self.x_definition):
+            return
+        points = np.arange(y.size)
+        filled = np.interp(points, points[measured], y[measured])
+        smoothed = _butterworth(filled, 0, self.kind, self.cutoff, self.order)
+        smoothed[~measured] = np.nan
+        self.new_fig.data[0].y = smoothed
+
+    def apply_2d(self):
+        along = {"x": ("x",), "y": ("y",)}.get(self.axis, ("x", "y"))
+        for axis in along:
+            if figure_axis_is_dependent(self.figure, axis):
+                label = (self.x_definition if axis == "x" else self.y_definition)[
+                    "label"
+                ]
+                self.warnings.append(
+                    f"The Butterworth filter requires a swept axis; '{label}' is "
+                    "measured data, so the filter was skipped."
+                )
+                return
+        original = np.asarray(self.z_axis, dtype=float)
+        measured = _measured_block(original)
+        if measured is None:
+            return
+        z, block = measured
+        for axis in along:
+            values, definition = (
+                (np.asarray(self.x_axis)[block[1]], self.x_definition)
+                if axis == "x"
+                else (np.asarray(self.y_axis)[block[0]], self.y_definition)
+            )
+            array_axis = 1 if axis == "x" else 0
+            if not self._usable(values, z.shape[array_axis], definition):
+                return
+            z = _butterworth(z, array_axis, self.kind, self.cutoff, self.order)
+        self._hmap_update(_placed(z, block, original), fil="Butterworth")
+
+
+class SobelEdges(_ImageFilter):
+    def __init__(self, figure: dict, num_axes: int, options: dict = None) -> None:
+        """Initialize Sobel edge detection."""
+        super().__init__(figure, num_axes, options)
+        self.direction = _safe_init(
+            options, "direction", DEFAULT_SOBEL_OPTS["direction"]
+        )
+
+    def apply_2d(self):
+        original = np.asarray(self.z_axis, dtype=float)
+        measured = _measured_block(original)
+        if measured is None:
+            return
+        z, block = measured
+        along_x, along_y = _sobel_steps(z)
+        x_sign, y_sign = self._axis_signs()
+        along_x, along_y = along_x * x_sign, along_y * y_sign
+        label = self.z_definition["label"]
+        match self.direction:
+            case "x":
+                edges = along_x
+                label = f"Change in {label} per step along {self.x_definition['label']}"
+            case "y":
+                edges = along_y
+                label = f"Change in {label} per step along {self.y_definition['label']}"
+            case _:
+                edges = np.hypot(along_x, along_y)
+                label = f"Edge strength of {label}"
+        self._hmap_update(
+            _placed(edges, block, original),
+            fil="Sobel",
+            definition=axis_definition(label, self.z_definition["unit"]),
+        )
+
+
+class StructureTensor(_ImageFilter):
+    def __init__(self, figure: dict, num_axes: int, options: dict = None) -> None:
+        """Initialize local line-direction estimation."""
+        super().__init__(figure, num_axes, options)
+        self.show = _safe_init(options, "show", DEFAULT_STRUCTURE_TENSOR_OPTS["show"])
+        self.sigma = float(
+            _safe_init(options, "sigma", DEFAULT_STRUCTURE_TENSOR_OPTS["sigma"])
+        )
+
+    def _y_step_against_x_step(self) -> tuple[float, bool]:
+        """
+        Return the y-to-x grid-step ratio and whether it uses data coordinates.
+
+        Compatible units, such as V and mV, allow angles to use data coordinates.
+        Otherwise, normalize each axis by its span as on a square plot.
+
+        """
+        x, y = self._grid_axes()
+        x, y = x[np.isfinite(x)], y[np.isfinite(y)]
+        if x.size < 2 or y.size < 2 or x[-1] == x[0] or y[-1] == y[0]:
+            return 1.0, False
+        dx = (x[-1] - x[0]) / (x.size - 1)
+        dy = (y[-1] - y[0]) / (y.size - 1)
+        ratio = divide_units(self.y_definition["unit"], self.x_definition["unit"])
+        if ratio.is_dimensionless:
+            return dy * ratio.scale / dx, True
+        return (dy / abs(y[-1] - y[0])) / (dx / abs(x[-1] - x[0])), False
+
+    def apply_2d(self):
+        from scipy.ndimage import gaussian_filter
+
+        original = np.asarray(self.z_axis, dtype=float)
+        measured = _measured_block(original)
+        if measured is None:
+            return
+        z, block = measured
+        missing = ~np.isfinite(original[block])
+        along_x, along_y = _sobel_steps(z)
+        sigma = max(0.5, self.sigma)
+        products = (along_x * along_x, along_x * along_y, along_y * along_y)
+        jxx, jxy, jyy = (gaussian_filter(p, sigma) for p in products)
+        energy = jxx + jyy
+        flat = (
+            ~(energy > 1e-6 * np.max(energy))
+            if np.max(energy) > 0
+            else np.ones_like(z, bool)
+        )
+        with np.errstate(all="ignore"):
+            coherence = np.sqrt((jxx - jyy) ** 2 + 4 * jxy**2) / energy
+        coherence[flat] = np.nan
+
+        direction = _line_direction(jxx, jxy, jyy)
+        lined = ~missing & ~flat & (coherence >= MIN_COHERENCE)
+        if self.show == "coherence":
+            result = coherence
+            definition = axis_definition(
+                f"Line strength in {self.z_definition['label']}"
+            )
+        else:
+            stretch, in_data_units = self._y_step_against_x_step()
+            with np.errstate(all="ignore"):
+                result = np.degrees(np.arctan(np.tan(direction) * stretch))
+            result[~lined] = np.nan
+            definition = axis_definition(
+                "Line direction"
+                if in_data_units
+                else "Line direction on a square plot",
+                "°",
+            )
+        self._hmap_update(
+            _placed(result, block, original),
+            fil="Structure tensor",
+            definition=definition,
+        )
+
+        # With several lines, report the most common direction rather than an average.
+        angle = _dominant_direction(direction[lined], (coherence * energy)[lined])
+        if angle is None:
+            self._report(["No clear line direction"])
+            return
+        centre = np.array(
+            [
+                block[1].start + (z.shape[1] - 1) / 2,
+                block[0].start + (z.shape[0] - 1) / 2,
+            ]
+        )
+        step = np.array([np.cos(angle), np.sin(angle)])
+        self._report(
+            [f"Main line direction: slope {self._slope(centre, centre + step)}"]
+        )
+
+
+class RadonLines(_ImageFilter):
+    def __init__(self, figure: dict, num_axes: int, options: dict = None) -> None:
+        """Initialize straight-line detection with the Radon transform."""
+        super().__init__(figure, num_axes, options)
+        self.show = _safe_init(options, "show", DEFAULT_RADON_OPTS["show"])
+        self.lines = int(_safe_init(options, "lines", DEFAULT_RADON_OPTS["lines"]))
+
+    def apply_2d(self):
+        z = np.asarray(self.z_axis, dtype=float)
+        measured = np.isfinite(z)
+        if not measured.any() or min(z.shape) < 4:
+            return
+        from scipy.ndimage import binary_erosion
+
+        inner = binary_erosion(measured, iterations=RADON_EDGE_STEPS, border_value=1)
+        if inner.any():
+            measured = inner
+        # Subtracting the median leaves sparse features, such as lines, on a zero background.
+        z = np.where(measured, z - np.median(z[measured]), 0.0)
+        # Cost scales with pixels times angles, so average large maps in blocks.
+        factor = max(1, math.ceil(max(z.shape) / RADON_MAX_SIDE))
+        ny, nx = (n // factor for n in z.shape)
+
+        def blocks(values: np.ndarray) -> np.ndarray:
+            trimmed = values[: ny * factor, : nx * factor]
+            return trimmed.reshape(ny, factor, nx, factor).mean(axis=(1, 3))
+
+        image, weights = blocks(z), blocks(measured.astype(float))
+        angles = np.deg2rad(np.arange(0, 180, RADON_ANGLE_STEP))
+
+        if self.show == "sinogram":
+            # Score each line by its average, so long lines through background and
+            # short ones across a corner of the map do not win on length alone.
+            offsets, sums = _radon(image, angles)
+            _, counts = _radon(weights, angles)
+            sinogram = _line_means(
+                sums, counts, RADON_MIN_LENGTH * counts.max(axis=0, keepdims=True)
+            )
+            self.new_fig.data[0].x = np.degrees(angles)
+            self.new_fig.data[0].y = offsets * factor
+            set_figure_axis_definition(
+                self.new_fig, "x", axis_definition("Line direction", "°")
+            )
+            set_figure_axis_definition(
+                self.new_fig,
+                "y",
+                axis_definition("Offset from the center in grid steps"),
+            )
+            self._hmap_update(
+                sinogram,
+                fil="Radon",
+                definition=axis_definition(
+                    f"Mean of {self.z_definition['label']} along the line",
+                    self.z_definition["unit"],
+                ),
+            )
+            self._mark_new_axes()
+            return
+
+        centre = np.array([(nx - 1) / 2, (ny - 1) / 2])
+        report = []
+        shapes = list(self.new_fig.layout.shapes or [])
+        found = []
+        for angle, offset in _strongest_lines(
+            image, weights, angles, max(1, min(self.lines, 5))
+        ):
+            direction = np.array([np.cos(angle), np.sin(angle)])
+            normal = np.array([-np.sin(angle), np.cos(angle)])
+            # Back from averaged blocks to the heat map's own grid.
+            point = (centre + offset * normal) * factor + (factor - 1) / 2
+            ends = _clip_to_grid(point, direction, z.shape[1], z.shape[0])
+            if ends is not None:
+                found.append(ends)
+
+        for number, ends in enumerate(found, 1):
+            (x0, y0), (x1, y1) = (self._to_data(*end) for end in ends)
+            shapes.append(
+                dict(
+                    type="line",
+                    xref="x",
+                    yref="y",
+                    x0=x0,
+                    y0=y0,
+                    x1=x1,
+                    y1=y1,
+                    name=f"{DETECTED_LINE_SHAPE_NAME}-{number}",
+                    line=dict(color=self.detected_color, width=2, dash="dash"),
+                )
+            )
+            label_x, label_y = self._to_data(*(ends[0] + 0.15 * (ends[1] - ends[0])))
+            self.new_fig.add_annotation(
+                x=label_x,
+                y=label_y,
+                xref="x",
+                yref="y",
+                name=f"{DETECTED_LINE_SHAPE_NAME}-{number}",
+                text=str(number),
+                showarrow=False,
+                font=dict(size=12, color=self.detected_color),
+                bgcolor="white",
+            )
+            report.append(f"Line {number}: slope {self._slope(*ends)}")
+        self.new_fig.update_layout(shapes=shapes)
+        if report:
+            self._report(report)
+        else:
+            self.warnings.append("No straight lines were found in this heat map.")
+
+
 # These filters require an ordered, evenly sampled x sweep.
 _NEEDS_A_SWEPT_X = {
     "diff": "a derivative",
+    "fft": "an FFT",
+    "butterworth": "a Butterworth filter",
     "savgol": "smoothing",
     "sma": "a moving average",
     "polyfit": "a fit",
@@ -1511,7 +2304,7 @@ _NEEDS_A_SWEPT_X = {
 
 
 def _refused_on_a_measured_axis(fil: str, fig: dict, fig_num_axes: int) -> str | None:
-    """Return why a filter cannot use the figure's measured x axis."""
+    """Explain why a filter cannot use the figure's measured x axis."""
     if fig_num_axes != 1 or fil not in _NEEDS_A_SWEPT_X:
         return None
     if not figure_axis_is_dependent(fig, "x"):
@@ -1524,8 +2317,8 @@ def _refused_on_a_measured_axis(fil: str, fig: dict, fig_num_axes: int) -> str |
         .get("variable", "the x axis")
     )
     return (
-        f"{_NEEDS_A_SWEPT_X[fil].capitalize()} needs a swept x axis, and "
-        f"'{variable}' is measured data -- the filter was skipped"
+        f"{_NEEDS_A_SWEPT_X[fil][:1].upper()}{_NEEDS_A_SWEPT_X[fil][1:]} requires a swept x axis; "
+        f"'{variable}' is measured data, so the filter was skipped"
     )
 
 
@@ -1657,6 +2450,31 @@ def apply_filters(
             case "r_in_correction":
                 logger.debug("apply_filters | Applying `R_in Correction` filter...")
                 filt_obj = RInCorrection(fig_tmp, fig_num_axes, opts)
+                filt_fig, filter_warnings = filt_obj.apply()
+                all_warnings.extend(filter_warnings)
+
+            case "fft":
+                filt_obj = FourierTransform(fig_tmp, fig_num_axes, opts)
+                filt_fig, filter_warnings = filt_obj.apply()
+                all_warnings.extend(filter_warnings)
+
+            case "butterworth":
+                filt_obj = Butterworth(fig_tmp, fig_num_axes, opts)
+                filt_fig, filter_warnings = filt_obj.apply()
+                all_warnings.extend(filter_warnings)
+
+            case "sobel":
+                filt_obj = SobelEdges(fig_tmp, fig_num_axes, opts)
+                filt_fig, filter_warnings = filt_obj.apply()
+                all_warnings.extend(filter_warnings)
+
+            case "radon":
+                filt_obj = RadonLines(fig_tmp, fig_num_axes, opts)
+                filt_fig, filter_warnings = filt_obj.apply()
+                all_warnings.extend(filter_warnings)
+
+            case "structure_tensor":
+                filt_obj = StructureTensor(fig_tmp, fig_num_axes, opts)
                 filt_fig, filter_warnings = filt_obj.apply()
                 all_warnings.extend(filter_warnings)
 

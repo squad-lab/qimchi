@@ -70,6 +70,34 @@ export interface FilterSettings {
     enabled: boolean;
     angle: number;
   };
+  butterworth?: {
+    enabled: boolean;
+    kind: "lowpass" | "highpass";
+    /** Fraction of the highest frequency the steps can show. */
+    cutoff: number;
+    order: number;
+    axis: "x" | "y" | "both";
+  };
+  fft?: {
+    enabled: boolean;
+    axis: "x" | "y" | "both";
+    window: "hann" | "none";
+    remove_mean: boolean;
+  };
+  sobel?: {
+    enabled: boolean;
+    direction: "magnitude" | "x" | "y";
+  };
+  radon?: {
+    enabled: boolean;
+    show: "lines" | "sinogram";
+    lines: number;
+  };
+  structure_tensor?: {
+    enabled: boolean;
+    show: "orientation" | "coherence";
+    sigma: number;
+  };
   r_in_correction?: {
     enabled: boolean;
     /** Inline resistance in `r_in_unit`. */
