@@ -423,8 +423,8 @@ const BasketHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            Click a card to select its measurement for plotting. A nonempty Basket always keeps one
-            selected
+            Click a card to select its measurement for plotting. Adding measurements to Basket
+            always selects the one added last
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -779,7 +779,7 @@ const ViewerHelp = memo(() => (
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
             Axis titles show units with an engineering prefix suited to the visible range, such as
-            mV instead of 0.001 V
+            mV instead of 0.001 V. Log axes label their ticks as powers of ten.
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -810,8 +810,67 @@ const ViewerHelp = memo(() => (
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
             <strong>Filters (F):</strong> Apply differentiation, smoothing, background correction
-            and other processing. Filters that require an ordered sweep are unavailable when X
-            contains measured data; hover over one to see why
+            and other processing. Press F again to close the panel. Filters that require an ordered
+            sweep are unavailable when X contains measured data; hover over one to see the reason
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            The Viewer has one shared Filters panel and one shared Appearance panel. Each follows
+            the selected plot. Select another plot directly or from the list in the panel title to
+            move the panel there. If that plot closes, the panel moves to the first remaining plot
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>FFT:</strong> Shows the amplitude at each frequency in a LinePlot or along X, Y,
+            or both axes of a HeatMap. This can reveal periodic oscillations in a gate or field
+            sweep. A sine with amplitude 2 produces a peak of height 2. The Hann window reduces
+            spectral leakage; choose None for exact amplitudes when the sweep contains a whole
+            number of periods
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Butterworth:</strong> Smooths a LinePlot or a HeatMap along X, Y, or both axes.
+            Fast changes keeps only the high-frequency part. Filtering runs forward and backward, so
+            features do not shift. The cutoff is a fraction of the highest frequency supported by
+            the sample spacing; a sine at the cutoff is reduced by half
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Sobel Edges:</strong> Highlights transitions as the change per grid step along
+            X, Y, or both axes
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Find Lines:</strong> Draws the strongest straight lines in a HeatMap and reports
+            their slopes in the axis units, or displays the Radon transform itself. It detects thin
+            lines rather than step edges. For a raw-current map, apply Sobel Edges or a derivative
+            first
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Line Direction:</strong> Shows the local orientation of lines and reports the
+            dominant slope. When X and Y use compatible units, angles are calculated in data
+            coordinates; otherwise, they are calculated as displayed on a square plot. Line strength
+            ranges from 0 for no clear direction to 1 for a well-defined line
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            LineCut is not available on an FFT or on the Radon transform, because their axes are no
+            longer the measurement&apos;s
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -820,6 +879,15 @@ const ViewerHelp = memo(() => (
             Filters run in the order you applied them, shown in the Filters panel&apos;s Applied
             section. Drag a filter there, or use its arrows, to change the order, and the plot is
             redrawn with the new order
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Settings &gt; Filters controls which filters appear and in what order, separately for
+            HeatMaps and LinePlots. The button at the end of the Filters panel opens this setting
+            and reports how many filters are hidden. A hidden filter remains available on any plot
+            already using it
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -849,7 +917,8 @@ const ViewerHelp = memo(() => (
             shows a slider for each one. Text-labelled dimensions step through their labels. A
             slider can select one value or reduce the dimension by its mean or sample standard
             deviation, for example to average repeated sweeps. The axis title describes the result,
-            such as &ldquo;Current, mean over repetition&rdquo;
+            such as &ldquo;Current, mean over repetition&rdquo;. Slider values show SI prefixes and
+            units, such as &ldquo;-54 µV&rdquo;
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -871,7 +940,23 @@ const ViewerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            <strong>Appearance (A):</strong> Change the colorscale, labels, ranges and title
+            <strong>Appearance (A):</strong> Change the colorscale, labels, ranges and title. Press
+            A again to close the panel
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Axis ticks can be Fewer, Normal or More round numbers, or, for one plot, a fixed step
+            from a chosen start, for example every 0.05 V. Minor ticks divide each major step.
+            Colors left at their defaults follow the light or dark theme
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Color Range in Appearance will be removed in a future version. Use the Color Histogram
+            (Z) instead, which sets the same range
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -1531,8 +1616,8 @@ const KeyboardHelp = memo(() => (
       <div className="grid grid-cols-1 @min-[460px]/panel:grid-cols-2 @min-[860px]/panel:grid-cols-4 gap-x-4 gap-y-1.5">
         {[
           ["1–9", "Select plot by index"],
-          ["F", "Open Filters modal"],
-          ["A", "Open Appearance modal"],
+          ["F", "Open or close the Filters panel"],
+          ["A", "Open or close the Appearance panel"],
           ["M", "Maximize / restore plot"],
           ["B", "Toggle BG Correction"],
           ["S", "Swap X/Y axes"],
