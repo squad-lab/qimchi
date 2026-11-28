@@ -77,7 +77,6 @@ rm -rf "$BACKEND_STAGE"
 mkdir -p "$BACKEND_STAGE"
 cp backend/main.py "$BACKEND_STAGE/"
 cp -r backend/api  "$BACKEND_STAGE/"
-[ -f backend/.env ] && cp backend/.env "$BACKEND_STAGE/" || true
 find "$BACKEND_STAGE" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 # Stamp the full tag so preview builds can detect the matching stable release.
 cat > "$BACKEND_STAGE/api/_build_version.py" <<PYEOF
