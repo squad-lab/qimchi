@@ -4,24 +4,15 @@ import {
   RotateCcw,
   Download,
   Upload,
-  Sliders,
-  Gauge,
-  ChartSpline,
-  Rotate3D,
-  ChartColumn,
-  ChartGantt,
   SlidersHorizontal,
-  ChartLine,
-  Contrast,
-  FlipHorizontal,
   Info,
   MoveHorizontal,
-  Ruler,
   AlertTriangle,
   ListOrdered,
   Crosshair,
-  Zap,
   Bookmark,
+  EyeOff,
+  Settings2,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { Rnd } from "react-rnd";
@@ -47,17 +38,22 @@ import {
   withSliderMode,
 } from "../../utils/sliders";
 import Segmented from "../Segmented";
-import { ApplyButton, formatTitleWithUUID, getPlotTypeIcon, LogChartIcon } from "./UtilComponents";
+import { ApplyButton } from "./UtilComponents";
 import Tooltip from "../Tooltip";
 import RadialDial from "./RadialDial";
 import AppliedFilterOrder from "./AppliedFilterOrder";
-import { FILTER_LABELS } from "../../utils/filterNames";
+import { FILTER_DEFINITIONS, filterTitle, filtersFor } from "./filterDefinitions";
+import { filterLayout } from "../../utils/filterLayout";
+import { useSettingsStore } from "../../stores/settingsStore";
+import { useSettingsModalStore } from "../../stores/settingsModalStore";
 import TexMath from "../TexMath";
 import { AppliedPreset, SavedPresets } from "./FilterPresets";
 import { presetSummary } from "../../utils/filterPresets";
 import type { FilterPreset } from "../../services/libraryAPI";
 import { useFilterPresetsStore } from "../../stores/filterPresetsStore";
 import { useLibraryStore } from "../../stores/libraryStore";
+import { usePlotPanelStore } from "../../stores/plotPanelStore";
+import PanelPlotPicker, { PANEL_NO_DRAG } from "./PanelPlotPicker";
 
 type BGCorrPoint = {
   x: number;
@@ -88,157 +84,20 @@ interface FiltersModalProps {
   onRequestBGCorr?: (mode: string) => void;
   /** Whether x contains measured data instead of an ordered sweep. */
   xAxisIsMeasured?: boolean;
+  /** The plot shown by this panel, for switching to another plot. */
+  panelPlotId?: string;
+  /** Changes when the plot is reset from its ribbon, which clears its filters. */
+  resetCount?: number;
 }
 
 // Keep in step with _NEEDS_A_SWEPT_X in backend/api/filters.py.
 const NEEDS_A_SWEPT_X: Record<string, string> = {
   diff: "Differentiation needs the step between swept X values.",
+  fft: "An FFT needs evenly spaced swept X values.",
+  butterworth: "The Butterworth filter needs evenly spaced swept X values.",
   savgol: "Savitzky–Golay smoothing needs evenly spaced swept X values.",
   sma: "Moving average needs points ordered along a swept X axis.",
   polyfit: "Polynomial fit needs a swept X axis.",
-};
-
-// Filter categories and their available filters
-const FILTER_CATEGORIES = {
-  "1d": [
-    "diff",
-    "savgol",
-    "sma",
-    "normalize",
-    "log_scale",
-    "transform",
-    "polyfit",
-    "bg_corr_constant",
-    "bg_corr_linear",
-  ],
-  "2d": [
-    "flip",
-    "diff_x",
-    "diff_y",
-    "savgol",
-    "normalize",
-    "gamma_corr",
-    "log_corr",
-    "sig_corr",
-    "rescale_intensity",
-    "bg_corr_constant",
-    "bg_corr_row_mean",
-    "bg_corr_col_mean",
-    "bg_corr_plane",
-    "log_scale",
-    "transform",
-    "r_in_correction",
-    "rotate",
-  ],
-};
-
-// Filter definitions with icons and descriptions
-const FILTER_DEFINITIONS = {
-  diff: {
-    name: FILTER_LABELS.diff,
-    icon: ChartGantt,
-    description: "Calculate the derivative of the data",
-  },
-  diff_y: {
-    name: FILTER_LABELS.diff_y,
-    icon: ChartColumn,
-    description: "Differentiate along X-axis",
-  },
-  diff_x: {
-    name: FILTER_LABELS.diff_x,
-    icon: ChartGantt,
-    description: "Differentiate along Y-axis",
-  },
-  log_scale: {
-    name: FILTER_LABELS.log_scale,
-    icon: LogChartIcon,
-    description: "Apply logarithmic scaling to axis",
-  },
-  savgol: {
-    name: FILTER_LABELS.savgol,
-    icon: ChartSpline,
-    description: "Smooth data using Savitzky-Golay filter",
-  },
-  sma: {
-    name: FILTER_LABELS.sma,
-    icon: ChartSpline,
-    description: "Smooth data using simple moving average",
-  },
-  normalize: {
-    name: FILTER_LABELS.normalize,
-    icon: SlidersHorizontal,
-    description: "Divide by the largest magnitude or standardize to z-scores",
-  },
-  polyfit: {
-    name: FILTER_LABELS.polyfit,
-    icon: ChartLine,
-    description: "Fit a polynomial to the line plot",
-  },
-  transform: {
-    name: FILTER_LABELS.transform,
-    icon: Ruler,
-    description: "Scale or invert Y/Z data with smart unit handling",
-  },
-  r_in_correction: {
-    name: FILTER_LABELS.r_in_correction,
-    icon: Zap,
-    description: "Correct bias for the voltage drop across an inline resistance",
-  },
-  rotate: {
-    name: FILTER_LABELS.rotate,
-    icon: Rotate3D,
-    description: "Rotate heatmap by specified angle. Use mouse/arrow keys to adjust angle.",
-  },
-  flip: {
-    name: FILTER_LABELS.flip,
-    icon: FlipHorizontal,
-    description: "Invert the color scale by multiplying Z-axis data by -1",
-  },
-  gamma_corr: {
-    name: FILTER_LABELS.gamma_corr,
-    icon: Contrast,
-    description: "Apply gamma correction to enhance contrast",
-  },
-  log_corr: {
-    name: FILTER_LABELS.log_corr,
-    icon: LogChartIcon,
-    description: "Apply logarithmic correction",
-  },
-  sig_corr: {
-    name: FILTER_LABELS.sig_corr,
-    icon: Gauge,
-    description: "Apply sigmoid correction for enhanced dynamic range",
-  },
-  rescale_intensity: {
-    name: FILTER_LABELS.rescale_intensity,
-    icon: Sliders,
-    description: "Rescale intensity values to full range",
-  },
-  bg_corr_constant: {
-    name: FILTER_LABELS.bg_corr_constant,
-    icon: Crosshair,
-    description: "Subtract a constant offset baseline",
-  },
-  bg_corr_linear: {
-    name: FILTER_LABELS.bg_corr_linear,
-    icon: Crosshair,
-    description: "Subtract a linear baseline",
-  },
-  bg_corr_row_mean: {
-    name: FILTER_LABELS.bg_corr_row_mean,
-    icon: Crosshair,
-    description: "Subtract the mean of a selected row",
-  },
-  bg_corr_col_mean: {
-    name: FILTER_LABELS.bg_corr_col_mean,
-    icon: Crosshair,
-    description: "Subtract the mean of a selected column",
-  },
-  bg_corr_plane: {
-    name: FILTER_LABELS.bg_corr_plane,
-    icon: Crosshair,
-    description: "Subtract a plane defined by 3 points",
-  },
 };
 
 const SLIDER_MODE_LABELS: Record<SliderReduction, string> = {
@@ -261,16 +120,6 @@ const SLIDER_MODE_DESCRIPTIONS: Record<SliderReduction, (key: string) => string>
   std: (key) =>
     `Each point is the sample standard deviation across ${key} (n − 1). Points measured once are left empty.`,
 };
-
-// Typeset the R_in label; other labels are plain text.
-const filterTitle = (key: string): React.ReactNode =>
-  key === "r_in_correction" ? (
-    <>
-      <TexMath tex="R_\mathrm{in}" fallback="R_in" /> Correction
-    </>
-  ) : (
-    FILTER_DEFINITIONS[key as keyof typeof FILTER_DEFINITIONS].name
-  );
 
 // Default filter options
 const DEFAULT_FILTER_OPTIONS = {
@@ -332,6 +181,33 @@ const DEFAULT_FILTER_OPTIONS = {
   rotate: {
     enabled: false,
     angle: 0,
+  },
+  butterworth: {
+    enabled: false,
+    kind: "lowpass",
+    cutoff: 0.2,
+    order: 4,
+    axis: "x",
+  },
+  fft: {
+    enabled: false,
+    axis: "x",
+    window: "hann",
+    remove_mean: true,
+  },
+  sobel: {
+    enabled: false,
+    direction: "magnitude",
+  },
+  radon: {
+    enabled: false,
+    show: "lines",
+    lines: 1,
+  },
+  structure_tensor: {
+    enabled: false,
+    show: "orientation",
+    sigma: 2,
   },
   r_in_correction: {
     enabled: false,
@@ -417,7 +293,10 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
   availableSliders = {},
   onRequestBGCorr,
   xAxisIsMeasured = false,
+  panelPlotId,
+  resetCount = 0,
 }) => {
+  const savedPosition = usePlotPanelStore((state) => state.positions.filters);
   const initialFilters = useRef(settingsFromAppliedFilters(currentFilters));
   const [localFilterSettings, setLocalFilterSettings] = useState<FilterSettings>(
     initialFilters.current.settings,
@@ -432,17 +311,20 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
     setLocalSliders(currentSliders);
   }, [currentSliders]);
 
-  // Get filter keys relevant to plotType, plus sliders if available
-  const filterKeys = Object.keys(FILTER_DEFINITIONS).filter((key) => {
-    if (plotType === "heatmap") {
-      return FILTER_CATEGORIES["2d"].includes(key);
-    }
-    return FILTER_CATEGORIES["1d"].includes(key);
-  });
+  const listType = plotType === "heatmap" ? "heatmap" : "line";
+  const filterKeys = filtersFor(listType);
+  const listSettings = useSettingsStore((state) => state.settings.filters[listType]);
+  const layout = filterLayout(filterKeys, listSettings);
+  // A hidden filter used by this plot stays listed, so it can still be changed.
+  const isHiddenButUsed = (key: string) => layout.hidden.has(key) && filterOrder.includes(key);
+  const shownFilterKeys = layout.order.filter(
+    (key) => !layout.hidden.has(key) || filterOrder.includes(key),
+  );
+  const hiddenCount = filterKeys.length - shownFilterKeys.length;
 
   // Add sliders as a tab if there are any available - put it at the top
   const hasSliders = Object.keys(availableSliders).length > 0;
-  const allTabs = [...(hasSliders ? ["sliders"] : []), "applied", "presets", ...filterKeys];
+  const allTabs = [...(hasSliders ? ["sliders"] : []), "applied", "presets", ...shownFilterKeys];
 
   const dbAvailable = useLibraryStore((state) => state.dbAvailable);
   const presets = useFilterPresetsStore((state) => state.presets);
@@ -457,9 +339,19 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
       ? `Unavailable for this plot. ${NEEDS_A_SWEPT_X[key]} Here, X is measured data.`
       : null;
 
-  const [activeTab, setActiveTab] = useState<string>(
-    hasSliders ? "sliders" : filterKeys[0] || "diff",
-  );
+  // The tab is the panel's, not the plot's, so it stays when the panel switches plots.
+  const sharedTab = usePlotPanelStore((state) => state.tabs.filters);
+  const tabAvailable = (key: string | null): key is string =>
+    key === "applied" ||
+    key === "presets" ||
+    (key === "sliders" && hasSliders) ||
+    (key !== null && shownFilterKeys.includes(key) && !unavailableReason(key));
+  const activeTab = tabAvailable(sharedTab)
+    ? sharedTab
+    : hasSliders
+      ? "sliders"
+      : (shownFilterKeys.find((key) => !unavailableReason(key)) ?? "applied");
+  const setActiveTab = (key: string) => usePlotPanelStore.getState().setTab("filters", key);
   const [isDragging, setIsDragging] = useState(false);
 
   // Debounce ref to prevent excessive API calls
@@ -507,6 +399,16 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
       return synced.settings;
     });
   }, [currentFilters, isOpen]);
+
+  // A reset from the plot's ribbon clears the filters even while this panel is open,
+  // else, the next filter applied here would bring the old ones back.
+  const seenResetCount = useRef(resetCount);
+  useEffect(() => {
+    if (seenResetCount.current === resetCount) return;
+    seenResetCount.current = resetCount;
+    setLocalFilterSettings({});
+    setFilterOrder([]);
+  }, [resetCount]);
 
   useEffect(() => {
     if (isOpen) {
@@ -1056,9 +958,9 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
         ref={rndRef}
         default={fitToWindow(
           {
-            // Open in the bottom-right corner.
-            x: window.innerWidth - 620,
-            y: window.innerHeight - 578,
+            // Open in the bottom-right corner, or where the panel was last moved.
+            x: savedPosition?.x ?? window.innerWidth - 620,
+            y: savedPosition?.y ?? window.innerHeight - 578,
             width: 600,
             height: 550,
           },
@@ -1067,8 +969,12 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
         )}
         enableResizing={false}
         dragHandleClassName="drag-handle"
+        cancel={`.${PANEL_NO_DRAG}`}
         bounds="parent"
         style={{ pointerEvents: "auto" }}
+        onDragStop={(_event, data) =>
+          usePlotPanelStore.getState().setPosition("filters", { x: data.x, y: data.y })
+        }
         onMouseDown={() => bringToFront()}
         onPointerDown={() => bringToFront()}
       >
@@ -1082,14 +988,14 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
           onDrop={handleDrop}
         >
           {/* Header */}
-          <div className="flex items-center justify-between p-2 bg-gray-200 border-b-2 border-gray-300 drag-handle cursor-move shrink-0">
-            <div className="flex items-center gap-2">
-              {getPlotTypeIcon(plotType)}
-              <h2 className="text-base font-semibold text-gray-800">
-                {formatTitleWithUUID(plotTitle || "Plot", 25)}
-              </h2>
-            </div>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between gap-2 p-2 bg-gray-200 border-b-2 border-gray-300 drag-handle cursor-move shrink-0">
+            <PanelPlotPicker
+              kind="filters"
+              plotId={panelPlotId}
+              plotType={plotType}
+              title={plotTitle || "Plot"}
+            />
+            <div className="flex shrink-0 items-center gap-1">
               <Tooltip content="Reset filters (not sliders)" position="bottom">
                 <button
                   onClick={handleReset}
@@ -1145,144 +1051,173 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
           <div className="flex flex-1 min-h-0">
             {/* Left Column - Filter List */}
             <div className="w-2/5 border-r-2 border-gray-300 bg-gray-50 flex flex-col">
-              <div className="flex-1 overflow-y-auto" role="tablist">
-                {allTabs.map((key) => {
-                  if (key === "applied") {
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setActiveTab(key)}
-                        // Use the section-tab style rather than the individual-filter style.
-                        className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b-2 border-gray-300 ${
-                          activeTab === key
-                            ? "text-blue-600 bg-blue-50 border-l-4 border-l-blue-600 shadow-inner dark:text-blue-300 dark:border-l-blue-400"
-                            : "qimchi-dark-hover-plain text-blue-700 hover:text-blue-800 hover:bg-blue-50 bg-linear-to-r from-blue-50 to-sky-50 border-l-2 border-l-blue-300 dark:from-blue-950/50 dark:to-sky-950/30 dark:text-blue-300 dark:hover:text-blue-200 dark:border-l-blue-700"
-                        }`}
-                        aria-controls={`tab-panel-${key}`}
-                        role="tab"
-                      >
-                        <ListOrdered
-                          size={18}
-                          className={
-                            appliedOrder.length > 0
-                              ? "text-blue-600 dark:text-blue-300"
-                              : "text-blue-400 dark:text-blue-500"
-                          }
-                        />
-                        <span className="text-left flex-1 font-semibold">Applied</span>
-                        {appliedOrder.length > 0 && (
-                          <span className="rounded-full bg-blue-600 px-1.5 text-[0.625rem] font-bold text-white">
-                            {appliedOrder.length}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  }
-
-                  if (key === "presets") {
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setActiveTab(key)}
-                        className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b-2 border-gray-300 ${
-                          activeTab === key
-                            ? "text-blue-600 bg-blue-50 border-l-4 border-l-blue-600 shadow-inner dark:text-blue-300 dark:border-l-blue-400"
-                            : "qimchi-dark-hover-plain text-blue-700 hover:text-blue-800 hover:bg-blue-50 bg-linear-to-r from-blue-50 to-sky-50 border-l-2 border-l-blue-300 dark:from-blue-950/50 dark:to-sky-950/30 dark:text-blue-300 dark:hover:text-blue-200 dark:border-l-blue-700"
-                        }`}
-                        aria-controls={`tab-panel-${key}`}
-                        role="tab"
-                      >
-                        <Bookmark size={18} className="text-blue-600 dark:text-blue-300" />
-                        <span className="text-left flex-1 font-semibold">Saved Presets</span>
-                        {presets && presets.length > 0 && (
-                          <span className="rounded-full bg-blue-600 px-1.5 text-[0.625rem] font-bold text-white">
-                            {presets.length}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  }
-
-                  if (key === "sliders") {
-                    // Special handling for sliders tab
-                    const hasActiveSliders = Object.keys(localSliders).length > 0;
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setActiveTab(key)}
-                        className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b border-gray-200 ${
-                          activeTab === key
-                            ? "text-blue-600 bg-blue-50 border-l-4 border-l-blue-600 shadow-inner dark:text-blue-300 dark:border-l-blue-400"
-                            : "qimchi-dark-hover-plain text-purple-700 hover:text-purple-800 hover:bg-purple-50 bg-linear-to-r from-purple-50 to-indigo-50 border-l-2 border-l-purple-300 dark:from-purple-950/50 dark:to-indigo-950/30 dark:text-purple-300 dark:hover:text-purple-200 dark:border-l-purple-700"
-                        }`}
-                        aria-controls={`tab-panel-${key}`}
-                        role="tab"
-                      >
-                        <MoveHorizontal
-                          size={18}
-                          className={
-                            hasActiveSliders
-                              ? "text-purple-600 dark:text-purple-300"
-                              : "text-purple-400 dark:text-purple-500"
-                          }
-                        />
-                        <span className="text-left flex-1 font-semibold">Sliders</span>
-                        {hasActiveSliders && (
-                          <div className="w-2 h-2 bg-purple-500 rounded-full animate-pulse"></div>
-                        )}
-                      </button>
-                    );
-                  }
-
-                  // Regular filter tabs
-                  const filterDef = FILTER_DEFINITIONS[key as keyof typeof FILTER_DEFINITIONS];
-                  const IconComponent = filterDef.icon;
-                  const isEnabled = isFilterEnabled(key);
-                  const reason = unavailableReason(key);
-                  const tab = (
-                    <button
-                      key={key}
-                      onClick={() => !reason && setActiveTab(key)}
-                      // Keep pointer events so the disabled reason can appear.
-                      title={reason ? undefined : filterDef.name}
-                      className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b border-gray-200 ${
-                        reason
-                          ? "text-gray-400 cursor-not-allowed bg-gray-50"
-                          : activeTab === key
-                            ? "text-blue-600 bg-white border-l-3 border-l-blue-600 shadow-inner"
-                            : "text-gray-600 hover:text-gray-800 hover:bg-gray-100"
-                      }`}
-                      aria-controls={`tab-panel-${key}`}
-                      aria-disabled={!!reason}
-                      role="tab"
-                    >
-                      <IconComponent
-                        size={18}
-                        className={
-                          reason ? "text-gray-300" : isEnabled ? "text-green-600" : "text-gray-400"
-                        }
-                      />
-                      <span className="text-left flex-1">{filterTitle(key)}</span>
-                      {isEnabled && !reason && (
-                        // One-based position in the applied filter order.
-                        <span
-                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-green-600 text-[0.625rem] font-bold text-white"
-                          aria-label={`Applied ${appliedOrder.indexOf(key) + 1} of ${appliedOrder.length}`}
+              <div className="flex-1 overflow-y-auto">
+                <div role="tablist">
+                  {allTabs.map((key) => {
+                    if (key === "applied") {
+                      return (
+                        <button
+                          key={key}
+                          onClick={() => setActiveTab(key)}
+                          // Use the section-tab style rather than the individual-filter style.
+                          className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b-2 border-gray-300 ${
+                            activeTab === key
+                              ? "text-blue-600 bg-blue-50 border-l-4 border-l-blue-600 shadow-inner dark:text-blue-300 dark:border-l-blue-400"
+                              : "qimchi-dark-hover-plain text-blue-700 hover:text-blue-800 hover:bg-blue-50 bg-linear-to-r from-blue-50 to-sky-50 border-l-2 border-l-blue-300 dark:from-blue-950/50 dark:to-sky-950/30 dark:text-blue-300 dark:hover:text-blue-200 dark:border-l-blue-700"
+                          }`}
+                          aria-controls={`tab-panel-${key}`}
+                          role="tab"
                         >
-                          {appliedOrder.indexOf(key) + 1}
-                        </span>
-                      )}
-                    </button>
-                  );
+                          <ListOrdered
+                            size={18}
+                            className={
+                              appliedOrder.length > 0
+                                ? "text-blue-600 dark:text-blue-300"
+                                : "text-blue-400 dark:text-blue-500"
+                            }
+                          />
+                          <span className="text-left flex-1 font-semibold">Applied</span>
+                          {appliedOrder.length > 0 && (
+                            <span className="rounded-full bg-blue-600 px-1.5 text-[0.625rem] font-bold text-white">
+                              {appliedOrder.length}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    }
 
-                  return reason ? (
-                    <Tooltip key={key} content={reason} position="right">
-                      {tab}
-                    </Tooltip>
+                    if (key === "presets") {
+                      return (
+                        <button
+                          key={key}
+                          onClick={() => setActiveTab(key)}
+                          className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b-2 border-gray-300 ${
+                            activeTab === key
+                              ? "text-blue-600 bg-blue-50 border-l-4 border-l-blue-600 shadow-inner dark:text-blue-300 dark:border-l-blue-400"
+                              : "qimchi-dark-hover-plain text-blue-700 hover:text-blue-800 hover:bg-blue-50 bg-linear-to-r from-blue-50 to-sky-50 border-l-2 border-l-blue-300 dark:from-blue-950/50 dark:to-sky-950/30 dark:text-blue-300 dark:hover:text-blue-200 dark:border-l-blue-700"
+                          }`}
+                          aria-controls={`tab-panel-${key}`}
+                          role="tab"
+                        >
+                          <Bookmark size={18} className="text-blue-600 dark:text-blue-300" />
+                          <span className="text-left flex-1 font-semibold">Saved Presets</span>
+                          {presets && presets.length > 0 && (
+                            <span className="rounded-full bg-blue-600 px-1.5 text-[0.625rem] font-bold text-white">
+                              {presets.length}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    }
+
+                    if (key === "sliders") {
+                      // Special handling for sliders tab
+                      const hasActiveSliders = Object.keys(localSliders).length > 0;
+                      return (
+                        <button
+                          key={key}
+                          onClick={() => setActiveTab(key)}
+                          className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b border-gray-200 ${
+                            activeTab === key
+                              ? "text-blue-600 bg-blue-50 border-l-4 border-l-blue-600 shadow-inner dark:text-blue-300 dark:border-l-blue-400"
+                              : "qimchi-dark-hover-plain text-purple-700 hover:text-purple-800 hover:bg-purple-50 bg-linear-to-r from-purple-50 to-indigo-50 border-l-2 border-l-purple-300 dark:from-purple-950/50 dark:to-indigo-950/30 dark:text-purple-300 dark:hover:text-purple-200 dark:border-l-purple-700"
+                          }`}
+                          aria-controls={`tab-panel-${key}`}
+                          role="tab"
+                        >
+                          <MoveHorizontal
+                            size={18}
+                            className={
+                              hasActiveSliders
+                                ? "text-purple-600 dark:text-purple-300"
+                                : "text-purple-400 dark:text-purple-500"
+                            }
+                          />
+                          <span className="text-left flex-1 font-semibold">Sliders</span>
+                          {hasActiveSliders && (
+                            <div className="w-2 h-2 bg-purple-500 rounded-full animate-pulse"></div>
+                          )}
+                        </button>
+                      );
+                    }
+
+                    // Regular filter tabs
+                    const filterDef = FILTER_DEFINITIONS[key as keyof typeof FILTER_DEFINITIONS];
+                    const IconComponent = filterDef.icon;
+                    const isEnabled = isFilterEnabled(key);
+                    const reason = unavailableReason(key);
+                    const tab = (
+                      <button
+                        key={key}
+                        onClick={() => !reason && setActiveTab(key)}
+                        // Keep pointer events so the disabled reason can appear.
+                        title={reason ? undefined : filterDef.name}
+                        className={`w-full px-3 py-2.5 text-sm font-medium transition-colors flex items-center gap-2 border-b border-gray-200 ${
+                          reason
+                            ? "text-gray-400 cursor-not-allowed bg-gray-50"
+                            : activeTab === key
+                              ? "text-blue-600 bg-white border-l-3 border-l-blue-600 shadow-inner"
+                              : "text-gray-600 hover:text-gray-800 hover:bg-gray-100"
+                        }`}
+                        aria-controls={`tab-panel-${key}`}
+                        aria-disabled={!!reason}
+                        role="tab"
+                      >
+                        <IconComponent
+                          size={18}
+                          className={
+                            reason
+                              ? "text-gray-300"
+                              : isEnabled
+                                ? "text-green-600"
+                                : "text-gray-400"
+                          }
+                        />
+                        <span className="text-left flex-1">{filterTitle(key)}</span>
+                        {isHiddenButUsed(key) && (
+                          <EyeOff
+                            size={14}
+                            className="shrink-0 text-gray-400"
+                            aria-label="Hidden in Settings, listed because this plot uses it"
+                          />
+                        )}
+                        {isEnabled && !reason && (
+                          // One-based position in the applied filter order.
+                          <span
+                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-green-600 text-[0.625rem] font-bold text-white"
+                            aria-label={`Applied ${appliedOrder.indexOf(key) + 1} of ${appliedOrder.length}`}
+                          >
+                            {appliedOrder.indexOf(key) + 1}
+                          </span>
+                        )}
+                      </button>
+                    );
+
+                    return reason ? (
+                      <Tooltip key={key} content={reason} position="right">
+                        {tab}
+                      </Tooltip>
+                    ) : (
+                      tab
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => useSettingsModalStore.getState().open(`filters.${listType}`)}
+                  className="qimchi-dark-hover-plain m-2 flex w-[calc(100%-1rem)] items-center gap-2 rounded border border-dashed border-gray-300 px-3 py-2 text-left text-xs text-gray-500 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 dark:hover:border-blue-500"
+                >
+                  {hiddenCount > 0 ? (
+                    <EyeOff size={14} className="shrink-0" />
                   ) : (
-                    tab
-                  );
-                })}
+                    <Settings2 size={14} className="shrink-0" />
+                  )}
+                  <span className="flex-1">
+                    {hiddenCount > 0
+                      ? `${hiddenCount} ${hiddenCount === 1 ? "filter is" : "filters are"} hidden. Show or reorder them in Settings.`
+                      : "Hide or reorder filters in Settings"}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -2051,6 +1986,310 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
                           />
                         </div>
                       )}
+                      {activeTab === "butterworth" &&
+                        (() => {
+                          const options = filterConfig as Record<string, unknown>;
+                          const cutoff = Number(options.cutoff ?? 0.2);
+                          const order = Number(options.order ?? 4);
+                          return (
+                            <>
+                              <div>
+                                <span className="block text-sm font-medium text-gray-700 mb-1">
+                                  Keep
+                                </span>
+                                <Segmented
+                                  label="Butterworth filter type"
+                                  value={(options.kind as string) ?? "lowpass"}
+                                  options={[
+                                    {
+                                      value: "lowpass",
+                                      label: "Slow changes",
+                                      title: "Low-pass: smooth the data",
+                                    },
+                                    {
+                                      value: "highpass",
+                                      label: "Fast changes",
+                                      title: "High-pass: remove slow drifts and backgrounds",
+                                    },
+                                  ]}
+                                  onChange={(next) => updateFilterSetting(activeTab, "kind", next)}
+                                />
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {options.kind === "highpass"
+                                    ? "Removes the slow background"
+                                    : "Smooths high-frequency noise"}
+                                </p>
+                              </div>
+                              {plotType === "heatmap" && (
+                                <div>
+                                  <span className="block text-sm font-medium text-gray-700 mb-1">
+                                    Along
+                                  </span>
+                                  <Segmented
+                                    label="Butterworth filter direction"
+                                    value={(options.axis as string) ?? "x"}
+                                    options={[
+                                      { value: "x", label: "X", title: "Each row separately" },
+                                      { value: "y", label: "Y", title: "Each column separately" },
+                                      { value: "both", label: "Both" },
+                                    ]}
+                                    onChange={(next) =>
+                                      updateFilterSetting(activeTab, "axis", next)
+                                    }
+                                  />
+                                </div>
+                              )}
+                              <div>
+                                <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1.5">
+                                  Cutoff
+                                  <span className="text-xs text-gray-500">
+                                    {Math.round(cutoff * 100)}% of the highest frequency
+                                  </span>
+                                </label>
+                                <input
+                                  type="range"
+                                  min="0.01"
+                                  max="0.99"
+                                  step="0.01"
+                                  value={cutoff}
+                                  onChange={(e) =>
+                                    updateFilterSetting(
+                                      activeTab,
+                                      "cutoff",
+                                      parseFloat(e.target.value),
+                                    )
+                                  }
+                                  className="w-full"
+                                  aria-label="Butterworth cutoff"
+                                  title="Butterworth cutoff"
+                                />
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {options.kind === "highpass"
+                                    ? "A higher cutoff removes more of the slow background"
+                                    : "A lower cutoff smooths more"}
+                                </p>
+                              </div>
+                              <div>
+                                <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1.5">
+                                  Order
+                                  <span className="text-xs text-gray-500">{order}</span>
+                                </label>
+                                <input
+                                  type="range"
+                                  min="1"
+                                  max="10"
+                                  step="1"
+                                  value={order}
+                                  onChange={(e) =>
+                                    updateFilterSetting(
+                                      activeTab,
+                                      "order",
+                                      parseInt(e.target.value),
+                                    )
+                                  }
+                                  className="w-full"
+                                  aria-label="Butterworth order"
+                                  title="Butterworth order"
+                                />
+                                <p className="mt-1 text-xs text-gray-500">
+                                  Higher orders sharpen the cutoff but may ring near steps
+                                </p>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      {activeTab === "fft" &&
+                        (() => {
+                          const options = filterConfig as Record<string, unknown>;
+                          return (
+                            <>
+                              {plotType === "heatmap" && (
+                                <div>
+                                  <span className="block text-sm font-medium text-gray-700 mb-1">
+                                    Along
+                                  </span>
+                                  <Segmented
+                                    label="FFT direction"
+                                    value={(options.axis as string) ?? "x"}
+                                    options={[
+                                      { value: "x", label: "X", title: "Each row separately" },
+                                      { value: "y", label: "Y", title: "Each column separately" },
+                                      { value: "both", label: "Both", title: "A 2D FFT" },
+                                    ]}
+                                    onChange={(next) =>
+                                      updateFilterSetting(activeTab, "axis", next)
+                                    }
+                                  />
+                                </div>
+                              )}
+                              <div>
+                                <span className="block text-sm font-medium text-gray-700 mb-1">
+                                  Window
+                                </span>
+                                <Segmented
+                                  label="FFT window"
+                                  value={(options.window as string) ?? "hann"}
+                                  options={[
+                                    { value: "hann", label: "Hann" },
+                                    { value: "none", label: "None" },
+                                  ]}
+                                  onChange={(next) =>
+                                    updateFilterSetting(activeTab, "window", next)
+                                  }
+                                />
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {options.window === "none"
+                                    ? "Preserves exact amplitudes when the sweep contains whole periods"
+                                    : "Reduces leakage between frequencies"}
+                                </p>
+                              </div>
+                              <label className="flex items-center gap-2 text-sm text-gray-700">
+                                <input
+                                  type="checkbox"
+                                  checked={options.remove_mean !== false}
+                                  onChange={(e) =>
+                                    updateFilterSetting(activeTab, "remove_mean", e.target.checked)
+                                  }
+                                />
+                                Subtract the mean first
+                              </label>
+                              <p className="-mt-3 pl-6 text-xs text-gray-500">
+                                Removes the peak at zero frequency
+                              </p>
+                            </>
+                          );
+                        })()}
+                      {activeTab === "sobel" && (
+                        <div>
+                          <span className="block text-sm font-medium text-gray-700 mb-1">Show</span>
+                          <Segmented
+                            label="Sobel direction"
+                            value={
+                              ((filterConfig as Record<string, unknown>).direction as string) ??
+                              "magnitude"
+                            }
+                            options={[
+                              {
+                                value: "magnitude",
+                                label: "Strength",
+                                title: "Edges in any direction",
+                              },
+                              { value: "x", label: "Along X" },
+                              { value: "y", label: "Along Y" },
+                            ]}
+                            onChange={(next) => updateFilterSetting(activeTab, "direction", next)}
+                          />
+                          <p className="mt-1 text-xs text-gray-500">
+                            {((filterConfig as Record<string, unknown>).direction ??
+                              "magnitude") === "magnitude"
+                              ? "Edges in any direction"
+                              : "Signed change along the selected axis"}
+                          </p>
+                        </div>
+                      )}
+                      {activeTab === "radon" &&
+                        (() => {
+                          const options = filterConfig as Record<string, unknown>;
+                          const show = (options.show as string) ?? "lines";
+                          return (
+                            <>
+                              <div>
+                                <span className="block text-sm font-medium text-gray-700 mb-1">
+                                  Show
+                                </span>
+                                <Segmented
+                                  label="Radon result"
+                                  value={show}
+                                  options={[
+                                    { value: "lines", label: "Lines" },
+                                    { value: "sinogram", label: "Radon" },
+                                  ]}
+                                  onChange={(next) => updateFilterSetting(activeTab, "show", next)}
+                                />
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {show === "lines"
+                                    ? "Draws lines on the map and reports their slopes"
+                                    : "Each bright spot represents a line"}
+                                </p>
+                              </div>
+                              {show === "lines" && (
+                                <div>
+                                  <span className="block text-sm font-medium text-gray-700 mb-1">
+                                    Lines to find
+                                  </span>
+                                  <Segmented
+                                    label="Number of lines to find"
+                                    value={Number(options.lines ?? 1)}
+                                    options={[1, 2, 3, 4, 5].map((n) => ({
+                                      value: n,
+                                      label: String(n),
+                                    }))}
+                                    onChange={(next) =>
+                                      updateFilterSetting(activeTab, "lines", next)
+                                    }
+                                  />
+                                  <p className="mt-1 text-xs text-gray-500">
+                                    Much fainter lines are left out
+                                  </p>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      {activeTab === "structure_tensor" &&
+                        (() => {
+                          const options = filterConfig as Record<string, unknown>;
+                          const sigma = Number(options.sigma ?? 2);
+                          return (
+                            <>
+                              <div>
+                                <span className="block text-sm font-medium text-gray-700 mb-1">
+                                  Show
+                                </span>
+                                <Segmented
+                                  label="Structure tensor result"
+                                  value={(options.show as string) ?? "orientation"}
+                                  options={[
+                                    { value: "orientation", label: "Direction" },
+                                    { value: "coherence", label: "Line strength" },
+                                  ]}
+                                  onChange={(next) => updateFilterSetting(activeTab, "show", next)}
+                                />
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {options.show === "coherence"
+                                    ? "0 means no clear direction; 1 means a clear line"
+                                    : "Angle from the X axis"}
+                                </p>
+                              </div>
+                              <div>
+                                <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1.5">
+                                  Averaging window
+                                  <span className="text-xs text-gray-500">{sigma} grid steps</span>
+                                </label>
+                                <input
+                                  type="range"
+                                  min="0.5"
+                                  max="10"
+                                  step="0.5"
+                                  value={sigma}
+                                  onChange={(e) =>
+                                    updateFilterSetting(
+                                      activeTab,
+                                      "sigma",
+                                      parseFloat(e.target.value),
+                                    )
+                                  }
+                                  className="w-full"
+                                  aria-label="Structure tensor averaging window"
+                                  title="Structure tensor averaging window"
+                                />
+                                <p className="mt-1 text-xs text-gray-500">
+                                  Larger windows are smoother but less local
+                                </p>
+                              </div>
+                            </>
+                          );
+                        })()}
                       {/* Rotate options */}
                       {activeTab === "rotate" && (
                         <div>

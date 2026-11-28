@@ -384,3 +384,91 @@ test("the Recently closed list stays inside a short window", async ({ page }) =>
   await last.click();
   await expect(page.locator("[data-plot-id='closed-24']")).toHaveCount(1);
 });
+
+test("one Filters panel and one Appearance panel serve every plot", async ({ page }) => {
+  await openBothPlots(page);
+  // The panels can cover the other plot, so the buttons are pressed directly.
+  const cards = page.locator("[data-plot-id]");
+  const isSelected = (card: typeof cards) =>
+    card.evaluate((node) => node.className.includes("after:border-blue-500"));
+  const filtersPanel = page.locator('[data-tour="filters-panel"]');
+  const appearancePanel = page.locator('[data-tour="appearance-panel"]');
+  const picker = page.getByRole("button", { name: "Plot shown in the Filters panel" });
+  const shownIn = (panel: typeof filtersPanel) =>
+    panel.getByRole("button", { name: /Plot shown in/ }).getAttribute("title");
+
+  await cards.first().getByRole("button", { name: "Edit filters" }).dispatchEvent("click");
+  await expect(filtersPanel).toHaveCount(1);
+  const first = await shownIn(filtersPanel);
+
+  // Opening another plot's filters moves the one panel to it.
+  await cards.last().getByRole("button", { name: "Edit filters" }).dispatchEvent("click");
+  await expect(filtersPanel).toHaveCount(1);
+  await expect.poll(() => shownIn(filtersPanel)).not.toBe(first);
+
+  // The open tab belongs to the panel, so it stays when the panel switches plots.
+  await filtersPanel.getByRole("tab", { name: "Normalize" }).click();
+
+  // The list in the title switches plots too, and selects that plot in the Viewer.
+  await picker.click();
+  await page
+    .getByRole("listbox", { name: "Plots for the Filters panel" })
+    .getByRole("option")
+    .first()
+    .click();
+  await expect(filtersPanel).toHaveCount(1);
+  await expect.poll(() => shownIn(filtersPanel)).toBe(first);
+  await expect(filtersPanel.getByRole("heading", { name: "Normalize" })).toBeVisible();
+  await expect.poll(() => isSelected(cards.first())).toBe(true);
+
+  // Selecting another plot with a number key moves the panel along.
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("2");
+  await expect.poll(() => shownIn(filtersPanel)).not.toBe(first);
+  await expect.poll(() => isSelected(cards.last())).toBe(true);
+
+  // A second click on the button closes its panel.
+  await cards.last().getByRole("button", { name: "Edit filters" }).dispatchEvent("click");
+  await expect(filtersPanel).toHaveCount(0);
+
+  await cards.first().getByRole("button", { name: "Edit appearance" }).dispatchEvent("click");
+  await expect(appearancePanel).toHaveCount(1);
+  await cards.last().getByRole("button", { name: "Edit appearance" }).dispatchEvent("click");
+  await expect(appearancePanel).toHaveCount(1);
+  await cards.last().getByRole("button", { name: "Edit appearance" }).dispatchEvent("click");
+  await expect(appearancePanel).toHaveCount(0);
+});
+
+test("F and A open and close the selected plot's panels", async ({ page }) => {
+  await openBothPlots(page);
+  const filtersPanel = page.locator('[data-tour="filters-panel"]');
+  const appearancePanel = page.locator('[data-tour="appearance-panel"]');
+  await page.keyboard.press("1");
+
+  for (const [key, panel] of [
+    ["f", filtersPanel],
+    ["a", appearancePanel],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(panel).toBeVisible();
+    await page.keyboard.press(key);
+    await expect(panel).toHaveCount(0);
+  }
+});
+
+test("closing the plot shown by a panel moves it to the first remaining plot", async ({ page }) => {
+  await openBothPlots(page);
+  const cards = page.locator("[data-plot-id]");
+  const filtersPanel = page.locator('[data-tour="filters-panel"]');
+
+  await cards.last().getByRole("button", { name: "Edit filters" }).dispatchEvent("click");
+  await expect(filtersPanel).toHaveCount(1);
+  await cards.last().getByRole("button", { name: "Close plot" }).dispatchEvent("click");
+  await expect(cards).toHaveCount(1);
+  await expect(filtersPanel).toHaveCount(1);
+
+  // With no plot left, the panel closes with the last one.
+  await cards.first().getByRole("button", { name: "Close plot" }).dispatchEvent("click");
+  await expect(cards).toHaveCount(0);
+  await expect(filtersPanel).toHaveCount(0);
+});

@@ -1,4 +1,12 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition } from "react";
+import React, {
+  useState,
+  useEffect,
+  useId,
+  useRef,
+  useCallback,
+  useMemo,
+  startTransition,
+} from "react";
 import { flushSync } from "react-dom";
 import axios from "axios";
 import {
@@ -47,6 +55,8 @@ import { useLineCutStore } from "../../stores/lineCutStore";
 import { plotToPng, withDrawnSize } from "../../utils/plotImage";
 import AppearanceModal from "./AppearanceModal";
 import FiltersModal from "./FiltersModal";
+import SlideOpen from "./SlideOpen";
+import { usePlotPanelStore } from "../../stores/plotPanelStore";
 import type { AppliedFilter } from "../../components/interfaces";
 import type { PlotAppearanceSettings } from "../../components/types";
 import type { AttrData, PlotConfiguration, SliderConfig } from "../../components/interfaces";
@@ -80,7 +90,7 @@ import {
   toNumeric2DArray,
   toNumericArray,
 } from "../../utils/numericArrays";
-import { engineeringPresentation, unitMetaFromLayout } from "./engineeringTicks";
+import { engineeringPresentation, unitMetaFromLayout, minorTickValues } from "./engineeringTicks";
 import { engineeringFormatter, type AxisUnitMeta } from "../../utils/engineeringFormat";
 import { normalizeMixedLatexTitle } from "../../utils/latexTitle";
 import { sliderChanged } from "../../utils/sliders";
@@ -225,6 +235,31 @@ const LINE_CUT_FILTERS = new Set([
   "bg_corr_linear",
 ]);
 
+type AxisLevels = Pick<PlotAppearanceSettings, "x" | "y">;
+
+// Linear axes get engineering ticks; log axes keep Plotly's decades, written as powers of ten.
+const exponentLayout = (type: string) =>
+  type === "log"
+    ? { exponentformat: "power" as const, showexponent: "all" as const }
+    : { exponentformat: "none" as const, showexponent: "none" as const };
+
+/** Plotly's own fixed step, for linear axes the engineering ticks do not handle. */
+const fixedSpacingLayout = (major: PlotAppearanceSettings["x"]["maj"]) =>
+  major.dtick && major.dtick > 0 && major.type === "linear"
+    ? { tickmode: "linear" as const, dtick: major.dtick, tick0: major.tick0 ?? 0 }
+    : {};
+
+/** A color picked by the user, or undefined, so the plot follows the light or dark theme. */
+const pickedColor = <A extends "x" | "y", L extends "maj" | "min">(
+  value: string,
+  axis: A,
+  level: L,
+  key: "gridcolor" | "tickcolor",
+): string | undefined =>
+  value && value !== (FACTORY_APPEARANCE_SETTINGS as AxisLevels)[axis][level][key]
+    ? value
+    : undefined;
+
 const lineCutFilters = (
   appliedFilters: AppliedFilter[],
 ): { filters_order: string[]; filters_opts: Record<string, unknown> } => {
@@ -310,7 +345,11 @@ const PlotWrapper: React.FC<Props> = ({
   );
 
   const [isMaximized, setIsMaximized] = useState(false);
-  const [isAppearanceModalOpen, setIsAppearanceModalOpen] = useState(false);
+  // The Viewer has one Appearance and one Filters panel; each shows one plot at a time.
+  const fallbackPanelId = useId();
+  const panelPlotId = plotConfig?.id ?? fallbackPanelId;
+  const isAppearanceModalOpen = usePlotPanelStore((state) => state.open.appearance === panelPlotId);
+  const isFiltersModalOpen = usePlotPanelStore((state) => state.open.filters === panelPlotId);
   // Squarify state - when true, force the plot container to maintain 1:1 aspect ratio
   const isSquareMode = useSettingsStore((state) => state.settings.plots.squarify);
   const interfaceZoom = useSettingsStore((state) => state.settings.general.zoom);
@@ -591,7 +630,6 @@ const PlotWrapper: React.FC<Props> = ({
     }
   };
   // Filters state
-  const [isFiltersModalOpen, setIsFiltersModalOpen] = useState(false);
   const [appliedFilters, setAppliedFilters] = useState<AppliedFilter[]>([]);
   const [isApplyingFilters, setIsApplyingFilters] = useState(false);
 
@@ -695,6 +733,23 @@ const PlotWrapper: React.FC<Props> = ({
       ? "An oblique cut needs both axes to be swept, and one of this heat map's axes is measured."
       : null;
   });
+
+  // An FFT or Radon transform replaces the axes, so a cut could not be traced back to the data.
+  const hasNewAxes = Boolean(
+    (customizedPlotJson.layout as { meta?: { qimchi_new_axes?: boolean } })?.meta?.qimchi_new_axes,
+  );
+  const newAxesMessage = useStableCallback((): string | null =>
+    hasNewAxes
+      ? "LineCut is not available on an FFT or Radon transform. Remove that filter to cut the data."
+      : null,
+  );
+
+  useEffect(() => {
+    if (!hasNewAxes || !isLineCutActive) return;
+    setIsLineCutActive(false);
+    setLineCutAxis(null);
+    setLineCutPreviewJson(null);
+  }, [hasNewAxes, isLineCutActive]);
 
   const selectLineCutMode = useStableCallback((mode: LineCutMode) => {
     const refusal = mode === "oblique" ? measuredAxisMessage() : null;
@@ -1845,24 +1900,25 @@ const PlotWrapper: React.FC<Props> = ({
             type: settings.x.maj.type as AxisType,
             showgrid: settings.x.maj.showgrid,
             nticks: settings.x.maj.nticks,
-            gridcolor: settings.x.maj.gridcolor,
+            ...fixedSpacingLayout(settings.x.maj),
+            gridcolor: pickedColor(settings.x.maj.gridcolor, "x", "maj", "gridcolor"),
             griddash: settings.x.maj.griddash as Dash,
             gridwidth: settings.x.maj.gridwidth,
-            tickcolor: settings.x.maj.tickcolor,
+            tickcolor: pickedColor(settings.x.maj.tickcolor, "x", "maj", "tickcolor"),
             tickwidth: settings.x.maj.tickwidth,
             ticklen: settings.x.maj.ticklen,
             tickangle: settings.x.maj.tickangle,
-            exponentformat: "none",
-            showexponent: "none",
+            ...exponentLayout(settings.x.maj.type),
             tickformat: "",
             minor: {
               ...(updatedPlotJson.layout.xaxis.minor || {}),
               showgrid: settings.x.min.showgrid,
-              nticks: settings.x.min.nticks,
-              gridcolor: settings.x.min.gridcolor,
+              nticks: settings.x.min.nticks * settings.x.maj.nticks,
+              ticks: settings.x.min.showticks ? ("outside" as const) : ("" as const),
+              gridcolor: pickedColor(settings.x.min.gridcolor, "x", "min", "gridcolor"),
               griddash: settings.x.min.griddash as Dash,
               gridwidth: settings.x.min.gridwidth,
-              tickcolor: settings.x.min.tickcolor,
+              tickcolor: pickedColor(settings.x.min.tickcolor, "x", "min", "tickcolor"),
               tickwidth: settings.x.min.tickwidth,
               ticklen: settings.x.min.ticklen,
             },
@@ -1875,24 +1931,25 @@ const PlotWrapper: React.FC<Props> = ({
             type: settings.y.maj.type as AxisType,
             showgrid: settings.y.maj.showgrid,
             nticks: settings.y.maj.nticks,
-            gridcolor: settings.y.maj.gridcolor,
+            ...fixedSpacingLayout(settings.y.maj),
+            gridcolor: pickedColor(settings.y.maj.gridcolor, "y", "maj", "gridcolor"),
             griddash: settings.y.maj.griddash as Dash,
             gridwidth: settings.y.maj.gridwidth,
-            tickcolor: settings.y.maj.tickcolor,
+            tickcolor: pickedColor(settings.y.maj.tickcolor, "y", "maj", "tickcolor"),
             tickwidth: settings.y.maj.tickwidth,
             ticklen: settings.y.maj.ticklen,
             tickangle: settings.y.maj.tickangle,
-            exponentformat: "none",
-            showexponent: "none",
+            ...exponentLayout(settings.y.maj.type),
             tickformat: "",
             minor: {
               ...(updatedPlotJson.layout.yaxis.minor || {}),
               showgrid: settings.y.min.showgrid,
-              nticks: settings.y.min.nticks,
-              gridcolor: settings.y.min.gridcolor,
+              nticks: settings.y.min.nticks * settings.y.maj.nticks,
+              ticks: settings.y.min.showticks ? ("outside" as const) : ("" as const),
+              gridcolor: pickedColor(settings.y.min.gridcolor, "y", "min", "gridcolor"),
               griddash: settings.y.min.griddash as Dash,
               gridwidth: settings.y.min.gridwidth,
-              tickcolor: settings.y.min.tickcolor,
+              tickcolor: pickedColor(settings.y.min.tickcolor, "y", "min", "tickcolor"),
               tickwidth: settings.y.min.tickwidth,
               ticklen: settings.y.min.ticklen,
             },
@@ -1945,13 +2002,21 @@ const PlotWrapper: React.FC<Props> = ({
             unitDefinitions[axis],
             values,
             Number(axisLayout.nticks || 5),
+            { step: axisLayout.dtick, start: axisLayout.tick0 },
           );
           if (!presentation) continue;
+          const divisions = Math.max(1, Math.round(settings[axis].min.nticks));
           updatedPlotJson.layout[`${axis}axis`] = {
             ...axisLayout,
             tickmode: "array",
             tickvals: presentation.tickvals,
             ticktext: presentation.ticktext,
+            // With the major ticks fixed, Plotly cannot place minor ones itself.
+            minor: {
+              ...axisLayout.minor,
+              tickmode: "array",
+              tickvals: minorTickValues(presentation.tickvals, values, divisions),
+            },
             ...(presentation.title === undefined
               ? {}
               : {
@@ -2778,34 +2843,47 @@ const PlotWrapper: React.FC<Props> = ({
   };
 
   const handleAppearanceSettingsOpen = () => {
-    setIsAppearanceModalOpen(true);
+    usePlotPanelStore.getState().openPanel("appearance", panelPlotId);
   };
 
   const handleAppearanceSettingsClose = () => {
-    setIsAppearanceModalOpen(false);
+    usePlotPanelStore.getState().closePanel("appearance", panelPlotId);
   };
 
   // Filters handlers
   const handleFiltersModalOpen = () => {
-    setIsFiltersModalOpen(true);
-    onFiltersModalOpenChange?.(true);
+    usePlotPanelStore.getState().openPanel("filters", panelPlotId);
   };
 
   const handleFiltersModalClose = () => {
-    setIsFiltersModalOpen(false);
-    onFiltersModalOpenChange?.(false);
+    usePlotPanelStore.getState().closePanel("filters", panelPlotId);
   };
+
+  // The panel may also move to another plot, so report every change of who it shows.
+  const reportedFiltersOpen = useRef(false);
+  useEffect(() => {
+    if (reportedFiltersOpen.current === isFiltersModalOpen) return;
+    reportedFiltersOpen.current = isFiltersModalOpen;
+    onFiltersModalOpenChange?.(isFiltersModalOpen);
+  }, [isFiltersModalOpen, onFiltersModalOpenChange]);
+
+  const panelPlotLabel = plotConfig?.deps?.join(", ") || plotTitle || "Plot";
+  useEffect(() => {
+    usePlotPanelStore.getState().registerPlot({
+      id: panelPlotId,
+      label: panelPlotLabel,
+      title: plotTitle || "Plot",
+      type: isHeatmapPlot ? "heatmap" : "line",
+    });
+  }, [panelPlotId, panelPlotLabel, plotTitle, isHeatmapPlot]);
+  useEffect(() => () => usePlotPanelStore.getState().unregisterPlot(panelPlotId), [panelPlotId]);
 
   // Close plot panels when requested by the walkthrough.
   useEffect(() => {
-    const closePanels = () => {
-      setIsAppearanceModalOpen(false);
-      setIsFiltersModalOpen(false);
-      onFiltersModalOpenChange?.(false);
-    };
+    const closePanels = () => usePlotPanelStore.getState().closeAll();
     window.addEventListener("qimchi:close-plot-panels", closePanels);
     return () => window.removeEventListener("qimchi:close-plot-panels", closePanels);
-  }, [onFiltersModalOpenChange]);
+  }, []);
 
   useShortcut("escape", () => {
     if (isFiltersModalOpen) {
@@ -2830,6 +2908,10 @@ const PlotWrapper: React.FC<Props> = ({
 
   const enterLineCutMode = useCallback(() => {
     if (!isHeatmapPlot || isApplyingFilters) return;
+    if (newAxesMessage()) {
+      showToast(newAxesMessage()!, "warning");
+      return;
+    }
     const direction = useSettingsStore.getState().settings.plots.lineCutDirection;
     let mode: LineCutMode = LINE_CUT_MODE_FOR_DIRECTION[direction];
     if (mode === "oblique" && measuredAxisMessage()) mode = "y";
@@ -2838,7 +2920,7 @@ const PlotWrapper: React.FC<Props> = ({
     lastLineCutAxisRef.current = mode;
     setObliqueStart(null);
     setLineCutPreviewJson(null);
-  }, [isHeatmapPlot, isApplyingFilters, measuredAxisMessage]);
+  }, [isHeatmapPlot, isApplyingFilters, measuredAxisMessage, newAxesMessage, showToast]);
 
   const toggleLineCutMode = useCallback(() => {
     if (isLineCutActive) {
@@ -3001,9 +3083,11 @@ const PlotWrapper: React.FC<Props> = ({
       if (action === "enter-linecut") {
         enterLineCutMode();
       } else if (action === "open-filters") {
-        handleFiltersModalOpen();
+        if (isFiltersModalOpen) handleFiltersModalClose();
+        else handleFiltersModalOpen();
       } else if (action === "open-appearance") {
-        handleAppearanceSettingsOpen();
+        if (isAppearanceModalOpen) handleAppearanceSettingsClose();
+        else handleAppearanceSettingsOpen();
       } else if (action === "toggle-maximize") {
         handleMaximize();
       } else if (action === "toggle-bgcorr") {
@@ -3335,7 +3419,6 @@ const PlotWrapper: React.FC<Props> = ({
         useSettingsStore.getState().update(["plots", "colorHistogramLogCounts"], on)
       }
       onChange={handleColorRangeChange}
-      onClose={() => setIsColorHistogramOpen(false)}
     />
   );
   const colorHistogramButtonLabel = showColorHistogram
@@ -3753,14 +3836,14 @@ const PlotWrapper: React.FC<Props> = ({
           <div className="plot-content" style={{ height: "calc(100% - 52px)" }}>
             <div className="flex h-full w-full relative">
               <div
-                className={`p-2 pb-0 h-full relative ${isSquareMode ? "square-mode" : ""}`}
+                className={`p-2 pb-0 h-full relative overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
                 style={{
                   width: showColorHistogram
-                    ? `calc(${isLineCutActive ? "50%" : "100%"} - 7rem)`
+                    ? `calc(${isLineCutActive ? "50%" : "100%"} - 6rem)`
                     : isLineCutActive
                       ? "50%"
                       : "100%",
-                  transition: "width 0.3s ease-in-out",
+                  transition: "width 220ms ease-out",
                 }}
               >
                 <div
@@ -3929,7 +4012,9 @@ const PlotWrapper: React.FC<Props> = ({
                 )}
               </div>
 
-              {showColorHistogram && colorHistogram}
+              <SlideOpen open={showColorHistogram} width="6rem" className="relative z-5">
+                {colorHistogram}
+              </SlideOpen>
 
               {/* LineCut Side Panel (Maximized) */}
               {isLineCutActive && (
@@ -3963,11 +4048,10 @@ const PlotWrapper: React.FC<Props> = ({
         onClick={() => handlePaintTargetClick()}
       >
         {/* Plot content */}
-        <div className={`plot-content ${dockColorHistogram ? "flex" : ""}`}>
+        <div className="plot-content flex">
+          {/* Clipped so a plot not yet resized cannot spill under the histogram. */}
           <div
-            className={`p-2 pb-0 relative ${isSquareMode ? "square-mode" : ""} ${
-              dockColorHistogram ? "min-w-0 flex-1" : ""
-            }`}
+            className={`p-2 pb-0 relative min-w-0 flex-1 overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
           >
             <div
               className="plot-status-badge absolute top-3 left-3 z-20 inline-flex items-center rounded-full border border-gray-200 bg-white/90 p-1 shadow-sm dark:bg-gray-800/90"
@@ -4056,10 +4140,21 @@ const PlotWrapper: React.FC<Props> = ({
               </div>
             )}
           </div>
-          {dockColorHistogram && colorHistogram}
-          {showColorHistogram && !dockColorHistogram && (
-            <div className="absolute inset-y-0 right-0 z-[11] flex shadow-lg">{colorHistogram}</div>
-          )}
+          {/* The histogram covers the plot while it slides open; the plot is then resized to fit. */}
+          <SlideOpen open={dockColorHistogram} width="9rem" className="relative z-5">
+            {colorHistogram}
+            {/* Room for the side ribbon, which stays open beside the histogram. */}
+            <div className="w-12 shrink-0 bg-white" aria-hidden />
+          </SlideOpen>
+          <div className="pointer-events-none absolute inset-y-0 right-12 z-11 flex">
+            <SlideOpen
+              open={showColorHistogram && isNarrowCard}
+              width="6rem"
+              className="pointer-events-auto shadow-lg"
+            >
+              {colorHistogram}
+            </SlideOpen>
+          </div>
         </div>
 
         {/* Loading overlay to prevent flickering during filter/slider operations */}
@@ -4078,16 +4173,10 @@ const PlotWrapper: React.FC<Props> = ({
             absolute top-0 right-0 h-full w-12 bg-white border-l border-gray-200 shadow-lg
             flex flex-col justify-between py-2
             transform transition-[transform,opacity] duration-300 ease-in-out
-            ${
-              isHoveredOrFocused
-                ? "translate-x-0"
-                : showColorHistogram
-                  ? "pointer-events-none opacity-0"
-                  : "translate-x-full"
-            }
+            ${isHoveredOrFocused || showColorHistogram ? "translate-x-0" : "translate-x-full"}
           `}
-          // Keep the controls beside an open histogram.
-          style={{ zIndex: 10, right: showColorHistogram ? "7rem" : undefined }}
+          // Stays out while the histogram is open, which sits to its left.
+          style={{ zIndex: 10 }}
         >
           {/* Close button at top */}
           <div className="flex justify-center">
@@ -4139,7 +4228,7 @@ const PlotWrapper: React.FC<Props> = ({
                     onClick={() => onTogglePinned(!plotConfig?.pinned)}
                     className={`p-1.5 rounded transition-colors ${
                       plotConfig?.pinned
-                        ? "bg-amber-100 hover:bg-amber-200"
+                        ? "qimchi-dark-hover-plain bg-amber-100 hover:bg-amber-200"
                         : "qimchi-dark-hover-plain hover:bg-gray-300"
                     }`}
                     aria-label={plotConfig?.pinned ? "Unpin plot" : "Pin plot to measurement"}
@@ -4250,6 +4339,8 @@ const PlotWrapper: React.FC<Props> = ({
                     if (shiftHeld && hoverAppearanceBtn) {
                       // activate painter from this appearance button
                       startThemePaintFromThis();
+                    } else if (isAppearanceModalOpen) {
+                      handleAppearanceSettingsClose();
                     } else {
                       handleAppearanceSettingsOpen();
                     }
@@ -4288,6 +4379,8 @@ const PlotWrapper: React.FC<Props> = ({
                   onClick={() => {
                     if (shiftHeld && hoverFiltersBtn) {
                       startFilterPaintFromThis();
+                    } else if (isFiltersModalOpen) {
+                      handleFiltersModalClose();
                     } else {
                       handleFiltersModalOpen();
                     }
@@ -4432,10 +4525,13 @@ const PlotWrapper: React.FC<Props> = ({
         plotType={plotType}
         plotTitle={plotTitle}
         plotJson={basePlotJson}
+        panelPlotId={panelPlotId}
       />
 
       {/* Filters Modal */}
       <FiltersModal
+        panelPlotId={panelPlotId}
+        resetCount={viewResetCount}
         xAxisIsMeasured={xAxisIsMeasured}
         isOpen={isFiltersModalOpen}
         onClose={handleFiltersModalClose}
