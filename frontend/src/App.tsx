@@ -36,6 +36,7 @@ import {
   EMPTY_SELECTION,
   parseSelection,
   reconcileSelection,
+  selectOnly,
   type BasketSelection,
 } from "./utils/basketSelection";
 
@@ -179,16 +180,18 @@ const AppContent: React.FC = () => {
   };
 
   // Update selection whenever Basket contents change.
-  const commitBasket = (next: BasketItem[]) => {
+  const commitBasket = (next: BasketItem[], select?: string) => {
     const before = basketItemsRef.current.map((item) => item.id);
     basketItemsRef.current = next;
     setBasketItems(next);
     setBasketSelection((selection) =>
-      reconcileSelection(
-        selection,
-        before,
-        next.map((item) => item.id),
-      ),
+      select
+        ? selectOnly(select)
+        : reconcileSelection(
+            selection,
+            before,
+            next.map((item) => item.id),
+          ),
     );
   };
   const commitBasketRef = useRef(commitBasket);
@@ -234,7 +237,7 @@ const AppContent: React.FC = () => {
       }
 
       // Prepend so newly added items appear at the beginning of the basket.
-      commitBasket([item, ...current]);
+      commitBasket([item, ...current], item.id);
       // Keep Notes dropdown aligned to the latest added basket item.
       setNotesSelectedItemId(item.id);
       return true;
