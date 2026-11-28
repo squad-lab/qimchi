@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { Gitlab, Link, ScrollText } from "lucide-react";
+import { Gitlab, Link, Scale } from "lucide-react";
 import { useSidebarStore } from "../stores/sidebarStore";
 import { useThemeStore } from "../stores/themeStore";
 import { PROD_BACKEND_URL } from "../config";
@@ -30,7 +30,7 @@ const brandingLinks = [
   {
     href: "https://gitlab.com/squad-lab/qimchi/-/blob/main/LICENSE",
     label: "View Qimchi License",
-    Icon: ScrollText,
+    Icon: Scale,
   },
 ];
 
