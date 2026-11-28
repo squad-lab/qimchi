@@ -213,3 +213,45 @@ def test_export_workers_do_not_load_the_data_stack():
         cwd=str(Path(render.__file__).parents[1]),
     ).stdout.strip()
     assert loaded == "[]"
+
+
+def test_sync_server_starts_once_with_the_first_image(monkeypatch):
+    import threading
+
+    starts = []
+    running = threading.Event()
+
+    def start(context):
+        starts.append(context)
+        running.set()
+        return True
+
+    monkeypatch.setenv("ENABLE_KALEIDO_SYNC_SERVER", "1")
+    monkeypatch.setattr(render, "_sync_server_failed", False)
+    monkeypatch.setattr(render, "kaleido_sync_server_running", running.is_set)
+    monkeypatch.setattr(render, "start_kaleido_sync_server", start)
+
+    threads = [
+        threading.Thread(target=render.ensure_kaleido_sync_server, args=("test",))
+        for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert starts == ["test"]
+
+
+def test_failed_sync_server_start_is_not_retried(monkeypatch):
+    starts = []
+    monkeypatch.setenv("ENABLE_KALEIDO_SYNC_SERVER", "1")
+    monkeypatch.setattr(render, "_sync_server_failed", False)
+    monkeypatch.setattr(render, "kaleido_sync_server_running", lambda: False)
+    monkeypatch.setattr(
+        render, "start_kaleido_sync_server", lambda c: starts.append(c) or False
+    )
+
+    assert render.ensure_kaleido_sync_server("test") is False
+    assert render.ensure_kaleido_sync_server("test") is False
+    assert starts == ["test"]
