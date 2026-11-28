@@ -3,7 +3,12 @@ import { Layout, Config, Data } from "plotly.js";
 import Plotly from "./plotly";
 
 // Local imports
-import { engineeringPresentation, unitMetaFromLayout } from "./engineeringTicks";
+import {
+  engineeringPresentation,
+  minorDivisions,
+  minorTickValues,
+  unitMetaFromLayout,
+} from "./engineeringTicks";
 import { lightTheme, darkTheme, applyThemeToLayout } from "./themes";
 import { useThemeStore } from "../../stores/themeStore";
 import { releaseHeatmapImages } from "../../utils/heatmapImages";
@@ -167,18 +172,29 @@ const retickForCurrentRange = (node: HTMLDivElement, layout: Partial<Layout>): v
   const update: Record<string, unknown> = {};
   for (const axis of ["x", "y"] as const) {
     const full = fullLayout[`${axis}axis`];
+    // Engineering ticks are linear; a log axis keeps Plotly's own decades.
+    if (full?.type !== "linear") continue;
     const range = (full?.range ?? []).map(Number).filter(Number.isFinite);
     if (range.length !== 2) continue;
 
     // Autorange uses the data extent; zoom uses the visible range.
     const extent = full?.autorange ? drawnExtent(node, axis) : range;
-    const presentation = engineeringPresentation(units[axis], extent, 5);
+    const own = layout[`${axis}axis`] as Parameters<typeof minorDivisions>[0];
+    const presentation = engineeringPresentation(units[axis], extent, Number(own?.nticks ?? 5), {
+      step: (own as { dtick?: number } | undefined)?.dtick,
+      start: (own as { tick0?: number } | undefined)?.tick0,
+    });
     if (!presentation) continue;
     // Avoid a relayout loop when the ticks already match.
     if (sameTicks(full?.tickvals, presentation.tickvals)) continue;
 
     update[`${axis}axis.tickvals`] = presentation.tickvals;
     update[`${axis}axis.ticktext`] = presentation.ticktext;
+    update[`${axis}axis.minor.tickvals`] = minorTickValues(
+      presentation.tickvals,
+      extent,
+      minorDivisions(own),
+    );
     if (presentation.title !== undefined) {
       update[`${axis}axis.title.text`] = presentation.title;
     }
@@ -192,6 +208,7 @@ const retickForCurrentRange = (node: HTMLDivElement, layout: Partial<Layout>): v
 };
 
 type AxisWithTicks = {
+  type?: string;
   range?: unknown[];
   tickvals?: unknown[];
   ticktext?: unknown[];

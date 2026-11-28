@@ -15,6 +15,8 @@ import { fitToWindow, useKeepRndInWindow } from "../../utils/keepInWindow";
 import { useToast } from "../../hooks/useToast";
 import type { PlotAppearanceSettings } from "../../components/types";
 import { formatTitleWithUUID, getPlotTypeIcon } from "./UtilComponents";
+import { numericExtent } from "../../utils/numericArrays";
+import { niceTicks } from "../../utils/engineeringFormat";
 import Tooltip from "../Tooltip";
 import { AxisSection, ColormapSection, LineStyleSection } from "./AppearanceSections";
 import { mergeAppearanceDefaults } from "./appearanceDefaults";
@@ -54,6 +56,20 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
   plotJson,
   onPreviewColorscale,
 }) => {
+  // Use the automatic interval as the initial fixed interval.
+  const automaticStep = (axis: "x" | "y"): number | undefined => {
+    const extent = numericExtent(
+      (plotJson as { data?: Record<string, unknown>[] })?.data?.[0]?.[axis],
+    );
+    if (extent.length < 2 || !(extent[1] > extent[0])) return undefined;
+    return niceTicks(extent[0], extent[1], 5).step;
+  };
+  // Fixed tick intervals use the axis's data units, which the panel displays.
+  const axisUnit = (axis: "x" | "y"): string =>
+    String(
+      (plotJson as { layout?: { meta?: { qimchi_units?: Record<string, { unit?: string }> } } })
+        ?.layout?.meta?.qimchi_units?.[axis]?.unit ?? "",
+    );
   const [localSettings, setLocalSettings] = useState<PlotAppearanceSettings>(settings);
   const [activeTab, setActiveTab] = useState<"style" | "x-axis" | "y-axis" | "heatmap">(
     plotType === "heatmap" ? "heatmap" : "style",
@@ -546,6 +562,8 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
             {activeTab === "x-axis" && (
               <AxisSection
                 axis="x"
+                unit={axisUnit("x")}
+                automaticStep={automaticStep("x")}
                 plotType={plotType}
                 settings={localSettings}
                 updateSetting={updateSetting}
@@ -555,6 +573,8 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
             {activeTab === "y-axis" && (
               <AxisSection
                 axis="y"
+                unit={axisUnit("y")}
+                automaticStep={automaticStep("y")}
                 plotType={plotType}
                 settings={localSettings}
                 updateSetting={updateSetting}
