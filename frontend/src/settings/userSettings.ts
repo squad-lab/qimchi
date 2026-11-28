@@ -23,6 +23,12 @@ export const LIVE_REFRESH_STEPS = Array.from(
   { length: (LIVE_REFRESH_MAX_MS - LIVE_REFRESH_MIN_MS) / LIVE_REFRESH_STEP_MS + 1 },
   (_, i) => LIVE_REFRESH_MIN_MS + i * LIVE_REFRESH_STEP_MS,
 );
+/** Saved order and visibility for one plot type's filter list. */
+export interface FilterListSettings {
+  order: string[];
+  hidden: string[];
+}
+
 export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
 
 export interface UserSettings {
@@ -73,6 +79,10 @@ export interface UserSettings {
     /** Include timings.json in export archives. */
     exportTimings: boolean;
   };
+  filters: {
+    heatmap: FilterListSettings;
+    line: FilterListSettings;
+  };
   appearance: {
     heatmap: PlotAppearanceSettings;
     line: PlotAppearanceSettings;
@@ -101,6 +111,7 @@ export const FACTORY_SETTINGS: UserSettings = {
   export: { formats: ["png", "svg"], variants: ["light", "dark"], scale: null, folder: null },
   desktop: { checkForUpdates: true, previewReleases: false },
   developer: { exportTimings: false },
+  filters: { heatmap: { order: [], hidden: [] }, line: { order: [], hidden: [] } },
   appearance: { heatmap: FACTORY_APPEARANCE_SETTINGS, line: FACTORY_APPEARANCE_SETTINGS },
 };
 
@@ -125,6 +136,14 @@ const ENUM_LEAVES: Record<string, readonly unknown[]> = {
   "plots.lineCutMarkerStep": LINE_CUT_MARKER_STEPS,
   "live.minRefreshMs": LIVE_REFRESH_STEPS,
 };
+
+// Filter-key lists accept strings only.
+const STRING_LIST_LEAVES = new Set([
+  "filters.heatmap.order",
+  "filters.heatmap.hidden",
+  "filters.line.order",
+  "filters.line.hidden",
+]);
 
 // Allowed ranges for integer settings.
 const INTEGER_LEAVES: Record<string, readonly [number, number]> = {
@@ -157,7 +176,12 @@ export const resolveSettings = (stored: unknown): UserSettings => {
       return value === null || typeof value === NULLABLE_LEAF_TYPES[path] ? value : def;
     }
     if (Array.isArray(def)) {
-      return Array.isArray(value) && value.length > 0 ? value : def;
+      if (!Array.isArray(value) || value.length === 0) return def;
+      if (STRING_LIST_LEAVES.has(path)) {
+        const strings = value.filter((item): item is string => typeof item === "string");
+        return strings.length > 0 ? [...new Set(strings)] : def;
+      }
+      return value;
     }
     return typeof value === typeof def ? value : def;
   };

@@ -100,10 +100,12 @@ const SectionedModal = ({
   useEffect(() => {
     const handleKeydown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !isOpen) return;
+      // Claimed first, so Escape does not also close the plot panels underneath.
+      e.preventDefault();
       (onEscape ?? onClose)();
     };
-    window.addEventListener("keydown", handleKeydown);
-    return () => window.removeEventListener("keydown", handleKeydown);
+    window.addEventListener("keydown", handleKeydown, true);
+    return () => window.removeEventListener("keydown", handleKeydown, true);
   }, [isOpen, onClose, onEscape]);
 
   if (!isOpen) return null;

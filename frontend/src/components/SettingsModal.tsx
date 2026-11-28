@@ -14,6 +14,7 @@ import {
   MoveHorizontal,
   MoveVertical,
   Palette,
+  PocketKnife,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -33,6 +34,7 @@ import Tooltip from "./Tooltip";
 import Segmented from "./Segmented";
 import { localUtcOffset } from "../utils/explorerTime";
 import UpdatesPanel from "./UpdatesPanel";
+import FilterListSettings from "./FilterListSettings";
 import LogBundlePanel from "./LogBundlePanel";
 import { useUpdateStore } from "../stores/updateStore";
 import {
@@ -62,6 +64,7 @@ const buildSections = (updates: boolean): ModalSection[] => [
   { id: "explorer", label: "Explorer", icon: <FolderTree size={16} /> },
   { id: "live", label: "Live", icon: <Radio size={16} /> },
   { id: "plots", label: "Plots", icon: <ChartScatter size={16} /> },
+  { id: "filters", label: "Filters", icon: <PocketKnife size={16} /> },
   {
     id: "heatmap",
     label: "HeatMap",
@@ -224,6 +227,13 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     sectionLabel: "LinePlot · Line & markers",
     label: "Markers",
     keywords: "symbol color size opacity",
+  },
+  {
+    id: "filter-list",
+    sectionId: "filters",
+    sectionLabel: "Filters",
+    label: "Filters shown",
+    keywords: "hide show order reorder filter list",
   },
   { id: "formats", sectionId: "export", sectionLabel: "Export", label: "Formats" },
   { id: "variants", sectionId: "export", sectionLabel: "Export", label: "Variants" },
@@ -511,11 +521,20 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
   const updatesSupported = useUpdateStore((state) => state.supported);
   const sections = useMemo(() => buildSections(updatesSupported), [updatesSupported]);
   const [activeSection, setActiveSection] = useState("general");
+  const [filterListType, setFilterListType] = useState<"heatmap" | "line">("heatmap");
   const [query, setQuery] = useState("");
   const [highlightIndex, setHighlightIndex] = useState(0);
 
   useEffect(() => {
-    if (isOpen && initialSection) setActiveSection(initialSection);
+    if (!isOpen || !initialSection) return;
+    // A suffix such as "filters.heatmap" opens the matching filter list.
+    const [section, listType] = initialSection.split(".");
+    if (section === "filters" && (listType === "heatmap" || listType === "line")) {
+      setFilterListType(listType);
+      setActiveSection("filters");
+    } else {
+      setActiveSection(initialSection);
+    }
   }, [isOpen, initialSection]);
   const settings = useSettingsStore((state) => state.settings);
   const available = useSettingsStore((state) => state.available);
@@ -846,6 +865,32 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
             <ClosedPlotsLimitField
               value={settings.plots.closedPlotsLimit}
               onCommit={(limit) => update(["plots", "closedPlotsLimit"], limit)}
+            />
+          </>
+        );
+      case "filters":
+        return (
+          <>
+            <SectionHeader title="Filters" onReset={() => resetSection(["filters"])} />
+            <p className="mb-4 border-b border-gray-200 pb-4 text-xs text-gray-500">
+              Choose the filters and their order as they appear in the Filters modal. A hidden
+              filter will remain available on any plot already using it.
+            </p>
+            <Field label="Filters shown" description="HeatMaps and LinePlots have their own lists.">
+              <Segmented
+                label="Plot type"
+                value={filterListType}
+                options={[
+                  { value: "heatmap", label: "HeatMap" },
+                  { value: "line", label: "LinePlot" },
+                ]}
+                onChange={setFilterListType}
+              />
+            </Field>
+            <FilterListSettings
+              type={filterListType}
+              settings={settings.filters[filterListType]}
+              onChange={(next) => update(["filters", filterListType], next)}
             />
           </>
         );
