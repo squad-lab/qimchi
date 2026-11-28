@@ -72,11 +72,11 @@ function formatNumber(value: number): string {
   return Number(value.toPrecision(4)).toString().replace("-", "−");
 }
 
-const NICE_FRACTIONS = [1, 2, 5, 10];
+const NICE_FRACTIONS = [1, 2, 2.5, 5];
 
 /**
- * Evenly spaced round tick values (1, 2 or 5 times a power of ten) inside
- * [minimum, maximum], aiming for about `count` of them.
+ * Evenly spaced round tick values (1, 2, 2.5 or 5 times a power of ten) inside
+ * [minimum, maximum], as close to `count` of them as those steps allow.
  */
 export function niceTicks(
   minimum: number,
@@ -87,30 +87,31 @@ export function niceTicks(
   const rough = span / Math.max(1, count - 1);
   if (!Number.isFinite(rough) || rough <= 0) return { ticks: [minimum], step: 1 };
 
-  let power = 10 ** Math.floor(Math.log10(rough));
-  let index = NICE_FRACTIONS.findIndex((fraction) => rough / power <= fraction);
   const ticksFor = (step: number) => {
     const ticks: number[] = [];
-    const first = Math.ceil(minimum / step - 1e-10) * step;
-    for (let tick = first; tick <= maximum + step * 1e-9 && ticks.length < 1000; tick += step) {
-      ticks.push(tick);
+    const first = Math.ceil(minimum / step - 1e-10);
+    for (let i = first; (i - 1e-9) * step <= maximum && ticks.length < 1000; i++) {
+      ticks.push(i * step + 0); // + 0 turns -0 into 0
     }
     return ticks;
   };
 
-  let step = NICE_FRACTIONS[index] * power;
-  let ticks = ticksFor(step);
-  // Rounding the step up can leave a single tick (a 100-900 range gets a
-  // step of 500), so a colour bar would show one label. Step down until
-  // there are at least two.
-  while (ticks.length < 2) {
-    if (index === 0) {
-      index = NICE_FRACTIONS.length - 1;
-      power /= 10;
+  // Try round steps from a decade below to a decade above the rough step, and
+  // keep the one whose tick count is nearest; on a tie, the fewer ticks.
+  const power = 10 ** Math.floor(Math.log10(rough));
+  let best: { ticks: number[]; step: number } | null = null;
+  for (const scale of [power / 10, power, power * 10]) {
+    for (const fraction of NICE_FRACTIONS) {
+      const step = fraction * scale;
+      const ticks = ticksFor(step);
+      // A color bar with one label cannot show a scale.
+      if (ticks.length < 2) continue;
+      const miss = Math.abs(ticks.length - count);
+      const bestMiss = best ? Math.abs(best.ticks.length - count) : Infinity;
+      if (miss < bestMiss || (miss === bestMiss && best && ticks.length < best.ticks.length)) {
+        best = { ticks, step };
+      }
     }
-    index -= 1;
-    step = NICE_FRACTIONS[index] * power;
-    ticks = ticksFor(step);
   }
-  return { ticks, step };
+  return best ?? { ticks: [minimum, maximum], step: span };
 }
