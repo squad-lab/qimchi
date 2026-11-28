@@ -41,6 +41,20 @@ def test_warm_export_pool_counts_success_and_ignores_task_failures():
     main._warm_export_pool(broken_pool, 1)
 
 
+def test_export_worker_warmup_waits_and_can_be_cancelled():
+    import threading
+
+    submitted = []
+    pool = SimpleNamespace(submit=lambda fn: submitted.append(fn))
+    cancelled = threading.Event()
+    cancelled.set()
+
+    main._warm_export_pool(pool, 1, delay=30, cancelled=cancelled)
+    main._warm_export_pool(pool, 0)
+
+    assert submitted == []
+
+
 @pytest.mark.asyncio
 async def test_health_reports_database_status(monkeypatch):
     monkeypatch.setattr(main, "db_status", lambda: (False, "migration failed"))
@@ -76,8 +90,11 @@ async def test_lifespan_initializes_and_shuts_down_services(monkeypatch):
         main, "set_db_status", lambda ready, error: events.append(("db", ready, error))
     )
     monkeypatch.setattr(
-        main.export_render, "start_kaleido_sync_server", lambda _context: True
+        main.export_render,
+        "start_kaleido_sync_server",
+        lambda context: events.append(("start", context)) or True,
     )
+    monkeypatch.setattr(main.export_render, "kaleido_sync_server_running", lambda: True)
     monkeypatch.setattr(
         main.export_render,
         "stop_kaleido_sync_server",
@@ -90,8 +107,11 @@ async def test_lifespan_initializes_and_shuts_down_services(monkeypatch):
     app = FastAPI()
 
     async with main.lifespan(app):
-        assert app.state.kaleido_sync_started is True
         assert hasattr(app.state, "export_pool")
+        # Chrome starts with the first image, not with the app.
+        assert not any(
+            event[0] == "start" for event in events if isinstance(event, tuple)
+        )
 
     assert "migrate" in events and "seed" in events
     assert ("db", True, None) in events

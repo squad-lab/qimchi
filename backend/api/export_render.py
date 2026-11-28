@@ -9,6 +9,7 @@ import os
 import queue
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict
@@ -195,6 +196,7 @@ def write_plotly_image(
         or PLOTLY_DEFAULT_HEIGHT,
         "scale": scale or getattr(pio.defaults, "default_scale", 1) or 1,
     }
+    ensure_kaleido_sync_server("first image")
     server = getattr(kaleido, "_global_server", None)
     server_running = bool(server and server.is_running())
     kwargs: Dict[str, Any] = {"topojson": getattr(pio.defaults, "topojson", None)}
@@ -277,6 +279,43 @@ def start_kaleido_sync_server(context: str) -> bool:
     except Exception:
         logger.exception("Failed to start Kaleido sync server for %s", context)
         return False
+
+
+_sync_server_lock = threading.Lock()
+_sync_server_failed = False
+
+
+def kaleido_sync_server_running() -> bool:
+    try:
+        import kaleido
+
+        server = getattr(kaleido, "_global_server", None)
+        return bool(server and server.is_running())
+    except Exception:
+        return False
+
+
+def ensure_kaleido_sync_server(context: str) -> bool:
+    """
+    Start this process's sync server when it first renders an image.
+
+    The server launches Chrome immediately, so starting it with the app would
+    consume resources even if no image is exported.
+
+    """
+    if not _sync_server_enabled():
+        return False
+    global _sync_server_failed
+    if _sync_server_failed:
+        return False
+    if kaleido_sync_server_running():
+        return True
+    with _sync_server_lock:
+        if kaleido_sync_server_running():
+            return True
+        # Do not retry after a failure; rendering still works, but more slowly.
+        _sync_server_failed = not start_kaleido_sync_server(context)
+        return not _sync_server_failed
 
 
 def stop_kaleido_sync_server(context: str) -> None:
