@@ -192,6 +192,7 @@ export const useGlobalShortcutsInit = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
+      if (e.defaultPrevented && (key === "escape" || key === "esc")) return;
       const altKey = e.altKey ? physicalKey(e) : null;
       // Always allow Escape, even when an input/textarea has focus.
       if (key !== "escape" && key !== "esc" && isEditableTarget(e.target)) {

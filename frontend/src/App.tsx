@@ -16,6 +16,7 @@ import { useSidebarStore } from "./stores/sidebarStore";
 import { useThemeStore } from "./stores/themeStore";
 import HelpModal from "./components/HelpModal";
 import SettingsModal from "./components/SettingsModal";
+import { useSettingsModalStore } from "./stores/settingsModalStore";
 import PinnedParameters from "./components/PinnedParameters";
 import UpdateDialog from "./components/UpdateDialog";
 import BugReportModal from "./components/BugReportModal";
@@ -61,9 +62,10 @@ const AppContent: React.FC = () => {
   const [loadingAttributes, setLoadingAttributes] = useState<Set<string>>(new Set());
   const [notesSelectedItemId, setNotesSelectedItemId] = useState<string | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const isSettingsOpen = useSettingsModalStore((state) => state.isOpen);
+  const settingsSection = useSettingsModalStore((state) => state.section);
+  const { open: openSettings, close: closeSettings } = useSettingsModalStore.getState();
   const [isBugReportOpen, setIsBugReportOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<string | undefined>();
   const { setSidebarCollapsed, setNotesCollapsed, updateExplorerState } = useSidebarStore();
   const theme = useThemeStore((state) => state.theme);
   const zoomLevel = useSettingsStore((state) => state.settings.general.zoom);
@@ -349,9 +351,9 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (!walkthroughActive) return;
     setIsHelpOpen(false);
-    setIsSettingsOpen(false);
+    closeSettings();
     setIsBugReportOpen(false);
-  }, [walkthroughActive]);
+  }, [walkthroughActive, closeSettings]);
   useEffect(
     () =>
       registerWalkthrough({
@@ -370,7 +372,7 @@ const AppContent: React.FC = () => {
   };
 
   useShortcut("toggle-help", () => setIsHelpOpen((prev) => !prev));
-  useShortcut("toggle-settings", () => setIsSettingsOpen((prev) => !prev));
+  useShortcut("toggle-settings", () => useSettingsModalStore.getState().toggle());
 
   // TODO: WIP <:egg:>
   // Deep-link open (used by the open_in_qimchi MCP tool). On first load, read
@@ -418,12 +420,11 @@ const AppContent: React.FC = () => {
               onOpenHelp={() => setIsHelpOpen(true)}
               onOpenBugReport={() => {
                 setIsHelpOpen(false);
-                setIsSettingsOpen(false);
+                closeSettings();
                 setIsBugReportOpen(true);
               }}
               onOpenSettings={(section) => {
-                setSettingsSection(section);
-                setIsSettingsOpen(true);
+                openSettings(section);
               }}
             />
           }
@@ -478,10 +479,7 @@ const AppContent: React.FC = () => {
       <SettingsModal
         isOpen={isSettingsOpen}
         initialSection={settingsSection}
-        onClose={() => {
-          setIsSettingsOpen(false);
-          setSettingsSection(undefined);
-        }}
+        onClose={closeSettings}
       />
       <PinnedParameters basketItems={basketItems} />
       <BugReportModal isOpen={isBugReportOpen} onClose={() => setIsBugReportOpen(false)} />

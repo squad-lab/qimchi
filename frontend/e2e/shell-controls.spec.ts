@@ -53,11 +53,16 @@ test.describe("sidebar rail", () => {
       ["Alt+4", "Live Measurements"],
       ["Alt+1", "Explorer"],
     ] as const) {
-      await page.keyboard.press(key);
-      await expect(page.getByRole("button", { name: label, exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      // The shortcuts are registered just after the first render, and the shortcut for
+      // an open pane leaves it open, so pressing again until it takes is safe.
+      await expect(async () => {
+        await page.keyboard.press(key);
+        await expect(page.getByRole("button", { name: label, exact: true })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+          { timeout: 1000 },
+        );
+      }).toPass();
     }
   });
 
