@@ -300,3 +300,22 @@ def test_a_prefixed_unit_keeps_the_plain_hover_form():
     assert units.hover_entry({"label": "Bias", "unit": "mV"}, "z") == (
         "Bias (mV): %{z:.3~s}"
     )
+
+
+def test_hover_does_not_prefix_units_that_cannot_take_a_prefix():
+    # A prefix on V²/Hz would read as (aV)²/Hz, so the unit moves into the label.
+    assert units.hover_entry({"label": "intensity", "unit": "V^2/Hz"}, "y") == (
+        "intensity (V²/Hz): %{y:.3~s}"
+    )
+    assert (
+        units.hover_entry({"label": "current", "unit": "A"}, "y")
+        == "current: %{y:.3~s}A"
+    )
+
+
+def test_hertz_is_preserved_as_written():
+    assert units.render_unit("V^2/Hz") == "V²/Hz"
+    assert units.render_unit("kHz") == "kHz"
+    # 1/s from unit algebra, such as an FFT of a time axis, still reads as Hz.
+    assert units.render_unit(units.inverse_unit("s")) == "Hz"
+    assert units.render_unit(units.inverse_unit("Hz")) == "1/Hz"

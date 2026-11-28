@@ -78,7 +78,6 @@ _UNIT_ALIASES = {
 _UNIT_FACTORS: dict[str, dict[str, int]] = {
     "Ω": {"V": 1, "A": -1},
     "S": {"A": 1, "V": -1},
-    "Hz": {"s": -1},
     "W": {"V": 1, "A": 1},
 }
 _DERIVED_FACTORS: tuple[tuple[dict[str, int], str], ...] = (
@@ -88,8 +87,10 @@ _DERIVED_FACTORS: tuple[tuple[dict[str, int], str], ...] = (
     ({"V": 1, "A": 1}, "W"),
 )
 
+# Hz is preferred over 1/s for clarity
 _KNOWN_BASE_UNITS = {
     "A",
+    "Hz",
     "C",
     "F",
     "H",
@@ -647,6 +648,20 @@ def fit_hover_precision(figure: Any) -> None:
             trace.hovertemplate = fitted
 
 
+def _takes_prefix(unit: Unit) -> bool:
+    """
+    Whether an SI prefix can be written on the unit
+
+    For example, V²·s would read as (mV)².
+
+    """
+    plain = _format_factors(unit.factor_map)
+    return any(
+        _format_factors(unit.factor_map, prefix_exponent=exponent) != plain
+        for exponent in (-3, 3)
+    )
+
+
 def hover_entry(definition: Mapping[str, Any], placeholder: str) -> str:
     """Build a Plotly hover line with engineering notation."""
     normalized = axis_definition(definition.get("label"), definition.get("unit"))
@@ -657,7 +672,7 @@ def hover_entry(definition: Mapping[str, Any], placeholder: str) -> str:
     # Values without a unit to scale get a prefix too, or small ones would
     # read as 0. `fit_hover_precision` adds digits where the data needs them.
     value = f"%{{{placeholder}:.{HOVER_DIGITS}~s}}"
-    if symbol and not unit.opaque and unit.scale == 1.0:
+    if symbol and not unit.opaque and unit.scale == 1.0 and _takes_prefix(unit):
         # Separate a numeric value from units that begin with a digit.
         separator = " " if symbol[0].isdigit() else ""
         return f"{label}: {value}{separator}{symbol}"
@@ -706,6 +721,11 @@ def _axis_unit_layout_definition(definition: Mapping[str, Any]) -> dict[str, Any
     enriched["engineering_units_text"] = units_text
     enriched["engineering_titles"] = titles
     return enriched
+
+
+def axis_display_definition(definition: Mapping[str, Any]) -> dict[str, Any]:
+    """Forms of the label, unit and the SI-prefixed unit used to show values."""
+    return _axis_unit_layout_definition(definition)
 
 
 def derivative_axis_title(
