@@ -713,3 +713,16 @@ def test_linux_uses_the_system_gtk_and_typelibs(launcher):
     ]
     assert not any(name in environ for name in launcher._BUNDLED_GTK_ENV)
     assert environ["HOME"] == "/home/user"
+
+
+def test_second_qimchi_instance_uses_a_different_port(launcher):
+    first = launcher._bind_server_socket(0)
+    try:
+        taken = first.getsockname()[1]
+        second = launcher._bind_server_socket(taken)
+        try:
+            assert second.getsockname()[1] not in (0, taken)
+        finally:
+            second.close()
+    finally:
+        first.close()
