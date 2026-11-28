@@ -2,6 +2,7 @@
  * Centralized shared interfaces for components
  **/
 
+import type { AxisUnitMeta } from "../utils/engineeringFormat";
 import type { PlotMarker } from "../utils/plotMarkers";
 
 export interface FilterSettings {
@@ -139,6 +140,8 @@ export interface SliderConfig {
   labels?: string[];
   /** Absent when the slider picks one value. */
   mode?: SliderReduction;
+  /** The dimension's unit, for showing values with SI prefixes. */
+  unit?: AxisUnitMeta & { label?: string };
 }
 
 /** Endpoints and optional sample count for a heat-map line cut. */
