@@ -1128,6 +1128,32 @@ def _tell_user_update_in_progress(tag: str) -> None:
         ctypes.windll.user32.MessageBoxW(None, message, "Qimchi", 0x40)
 
 
+def _bind_server_socket(preferred: int, host: str = "127.0.0.1"):
+    """
+    Reserve the server port before startup to avoid a race with another instance.
+
+    Use any available port if the preferred port is already occupied.
+
+    """
+    import socket
+
+    for port in (preferred, 0):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if os.name == "nt":
+                # Prevent another socket from taking the port, even if it requests sharing.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((host, port))
+            return sock
+        except OSError:
+            sock.close()
+            if port == 0:
+                raise
+    raise OSError("no port available")
+
+
 def _evaluate_js_detached(window, script: str, log) -> None:
     """Run page script on a daemon thread so shutdown cannot wait on it."""
     import threading
@@ -1708,7 +1734,6 @@ def main() -> int:
     if headless_smoke or native_smoke:
         os.environ["ENABLE_KALEIDO_WARMUP"] = "0"
 
-    import socket
     import threading
     import time
     import traceback
@@ -1758,17 +1783,11 @@ def main() -> int:
     # to disk (~/Downloads) because WebView2 can't save browser downloads.
     os.environ.setdefault("QIMCHI_DESKTOP", "1")
 
-    # Pick a port: honor QIMCHI_PORT, else 8001, else any free port.
-    def _port_is_free(p: int) -> bool:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            return s.connect_ex(("127.0.0.1", p)) != 0
-
-    port = int(os.environ.get("QIMCHI_PORT", "8001"))
-    if not _port_is_free(port):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        log(f"Default port busy; using free port {port}")
+    preferred = int(os.environ.get("QIMCHI_PORT", "8001"))
+    server_socket = _bind_server_socket(preferred)
+    port = server_socket.getsockname()[1]
+    if port != preferred:
+        log(f"Port {preferred} is in use (another Qimchi?); using port {port}")
 
     # Configure HTTPS before the backend and its workers start.
     _use_bundled_certificates(log)
@@ -1800,7 +1819,7 @@ def main() -> int:
             )
             server = uvicorn.Server(config)
             server_ref["server"] = server
-            server.run()
+            server.run(sockets=[server_socket])
         except BaseException:  # noqa: BLE001 - we want EVERYTHING logged
             tb = traceback.format_exc()
             server_error["tb"] = tb
