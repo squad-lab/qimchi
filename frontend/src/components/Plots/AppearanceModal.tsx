@@ -13,6 +13,7 @@ import { fitToWindow, useKeepRndInWindow } from "../../utils/keepInWindow";
 
 // Local imports
 import { useToast } from "../../hooks/useToast";
+import { saveTextFile } from "../../utils/saveTextFile";
 import type { PlotAppearanceSettings } from "../../components/types";
 import { formatTitleWithUUID, getPlotTypeIcon } from "./UtilComponents";
 import { numericExtent } from "../../utils/numericArrays";
@@ -229,7 +230,6 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
     };
 
     const dataStr = JSON.stringify(exportData, null, 2);
-    const dataUri = "data:application/json;charset=utf-8," + encodeURIComponent(dataStr);
 
     // Use full title or UUID for filename
     const sanitizeFilename = (str: string) => str.replace(/[^a-z0-9-_]/gi, "_").substring(0, 50);
@@ -239,10 +239,11 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
       new Date().toISOString().split("T")[0]
     }-${plotType}-${titleForFilename}-theme.json`;
 
-    const linkElement = document.createElement("a");
-    linkElement.setAttribute("href", dataUri);
-    linkElement.setAttribute("download", exportFileDefaultName);
-    linkElement.click();
+    saveTextFile(exportFileDefaultName, dataStr)
+      .then((savedTo) => {
+        if (savedTo) showToast(`Theme saved to ${savedTo}`, "success");
+      })
+      .catch((error) => showToast(`Theme could not be exported: ${error}`, "error"));
   };
 
   const { showToast } = useToast();

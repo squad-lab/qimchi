@@ -30,6 +30,7 @@ import { fitToWindow, useKeepRndInWindow } from "../../utils/keepInWindow";
 // Local imports
 import "./FiltersModal.css";
 import { useToast } from "../../hooks/useToast";
+import { saveTextFile } from "../../utils/saveTextFile";
 import NumericInput from "../NumericInput";
 import type {
   FilterSettings,
@@ -925,7 +926,6 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
     };
 
     const dataStr = JSON.stringify(exportData, null, 2);
-    const dataUri = "data:application/json;charset=utf-8," + encodeURIComponent(dataStr);
 
     const sanitizeFilename = (str: string) => str.replace(/[^a-z0-9-_]/gi, "_").substring(0, 50);
     const titleForFilename = plotTitle ? sanitizeFilename(plotTitle) : "plot";
@@ -933,10 +933,11 @@ const FiltersModal: React.FC<FiltersModalProps> = ({
       new Date().toISOString().split("T")[0]
     }-${plotType}-${titleForFilename}-filters.json`;
 
-    const linkElement = document.createElement("a");
-    linkElement.setAttribute("href", dataUri);
-    linkElement.setAttribute("download", exportFileDefaultName);
-    linkElement.click();
+    saveTextFile(exportFileDefaultName, dataStr)
+      .then((savedTo) => {
+        if (savedTo) showToast(`Filters saved to ${savedTo}`, "success");
+      })
+      .catch((error) => showToast(`Filters could not be exported: ${error}`, "error"));
   };
 
   const handleImportFile = (file: File) => {
