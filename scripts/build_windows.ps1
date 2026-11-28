@@ -86,13 +86,12 @@ Copy-Item packaging/qimchi_launcher.py packaging/build/qimchi_launcher.py -Force
 
 Write-Host "Staging backend source (excluding venv/caches/logs)..."
 # IMPORTANT: do NOT --add-data the whole backend/ folder.
-# Stage only the runtime source: main.py + the api package (+ .env if present).
+# Stage only the runtime source: main.py and the api package.
 $backendStage = Join-Path (Get-Location) "packaging\build\backend_src"
 Remove-Item -Recurse -Force $backendStage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $backendStage | Out-Null
 Copy-Item backend/main.py $backendStage/
 Copy-Item -Recurse backend/api $backendStage/api
-if (Test-Path backend/.env) { Copy-Item backend/.env $backendStage/ }
 Get-ChildItem -Path $backendStage -Recurse -Force -Directory -Filter "__pycache__" |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
