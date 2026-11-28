@@ -57,7 +57,7 @@ test("the color histogram sets the heat map's color range", async ({ page }) => 
   await expect.poll(async () => (await drawnRange(page))[0]).toBeCloseTo(0.25, 1);
   await expect(lower).toHaveAttribute("aria-valuenow", /^2[4-6]/);
 
-  await panel.getByRole("button", { name: "Full" }).click();
+  await panel.getByRole("button", { name: "Show the whole range" }).click();
   await expect.poll(() => drawnRange(page)).toEqual([0, 1]);
 
   await page.keyboard.press("z");

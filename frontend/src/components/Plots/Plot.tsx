@@ -12,6 +12,7 @@ import {
 import { lightTheme, darkTheme, applyThemeToLayout } from "./themes";
 import { useThemeStore } from "../../stores/themeStore";
 import { releaseHeatmapImages } from "../../utils/heatmapImages";
+import { FIT_PLOTS_EVENT } from "./SlideOpen";
 
 type PlotlyJSON = {
   data: Data[];
@@ -654,11 +655,17 @@ const PlotComponent: React.FC<Props> = React.memo(
 
       // ResizeObserver can miss browser-level layout changes.
       window.addEventListener("resize", debouncedUpdate);
+      const fitNow = () => {
+        clearTimeout(timeoutId);
+        updateDimensions();
+      };
+      window.addEventListener(FIT_PLOTS_EVENT, fitNow);
 
       return () => {
         clearTimeout(timer);
         clearTimeout(timeoutId);
         window.removeEventListener("resize", debouncedUpdate);
+        window.removeEventListener(FIT_PLOTS_EVENT, fitNow);
         resizeObserver.disconnect();
         visibilityObserver.disconnect();
       };

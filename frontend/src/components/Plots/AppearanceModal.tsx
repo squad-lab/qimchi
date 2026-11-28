@@ -15,7 +15,8 @@ import { fitToWindow, useKeepRndInWindow } from "../../utils/keepInWindow";
 import { useToast } from "../../hooks/useToast";
 import { saveTextFile } from "../../utils/saveTextFile";
 import type { PlotAppearanceSettings } from "../../components/types";
-import { formatTitleWithUUID, getPlotTypeIcon } from "./UtilComponents";
+import PanelPlotPicker, { PANEL_NO_DRAG } from "./PanelPlotPicker";
+import { usePlotPanelStore } from "../../stores/plotPanelStore";
 import { numericExtent } from "../../utils/numericArrays";
 import { niceTicks } from "../../utils/engineeringFormat";
 import Tooltip from "../Tooltip";
@@ -34,6 +35,8 @@ interface AppearanceModalProps {
   plotJson?: any;
   /** Preview a color scale; null clears the preview. */
   onPreviewColorscale?: (colorscale: string | null) => void;
+  /** Plot currently shown by this shared panel. */
+  panelPlotId?: string;
 }
 
 // Simple global z-index manager so modals can stack above each other.
@@ -56,7 +59,9 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
   plotTitle,
   plotJson,
   onPreviewColorscale,
+  panelPlotId,
 }) => {
+  const savedPosition = usePlotPanelStore((state) => state.positions.appearance);
   // Use the automatic interval as the initial fixed interval.
   const automaticStep = (axis: "x" | "y"): number | undefined => {
     const extent = numericExtent(
@@ -65,16 +70,23 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
     if (extent.length < 2 || !(extent[1] > extent[0])) return undefined;
     return niceTicks(extent[0], extent[1], 5).step;
   };
-  // Fixed tick intervals use the axis's data units, which the panel displays.
+  // Fixed tick intervals use the axis's data units, which is displayed by the panel.
   const axisUnit = (axis: "x" | "y"): string =>
     String(
       (plotJson as { layout?: { meta?: { qimchi_units?: Record<string, { unit?: string }> } } })
         ?.layout?.meta?.qimchi_units?.[axis]?.unit ?? "",
     );
   const [localSettings, setLocalSettings] = useState<PlotAppearanceSettings>(settings);
-  const [activeTab, setActiveTab] = useState<"style" | "x-axis" | "y-axis" | "heatmap">(
-    plotType === "heatmap" ? "heatmap" : "style",
-  );
+  type AppearanceTab = "style" | "x-axis" | "y-axis" | "heatmap";
+  // The tab belongs to the shared panel and remains selected when its plot changes.
+  const sharedTab = usePlotPanelStore((state) => state.tabs.appearance) as AppearanceTab | null;
+  const firstTab: AppearanceTab = plotType === "heatmap" ? "heatmap" : "style";
+  const activeTab: AppearanceTab =
+    sharedTab && (sharedTab === "x-axis" || sharedTab === "y-axis" || sharedTab === firstTab)
+      ? sharedTab
+      : firstTab;
+  const setActiveTab = (tab: AppearanceTab) =>
+    usePlotPanelStore.getState().setTab("appearance", tab);
   // const [history, setHistory] = useState<PlotAppearanceSettings[]>([settings]);
   // const [historyIndex, setHistoryIndex] = useState(0);
   // const [isUndoRedoAction, setIsUndoRedoAction] = useState(false);
@@ -88,11 +100,6 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
     // setHistoryIndex(0);
     // setIsUndoRedoAction(false); // Reset undo/redo flag when settings change externally
   }, [settings]);
-
-  // Only reset active tab when plot type changes
-  useEffect(() => {
-    setActiveTab(plotType === "heatmap" ? "heatmap" : "style");
-  }, [plotType]);
 
   // Cleanup debounce timeout on unmount
   useEffect(() => {
@@ -396,9 +403,9 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
         ref={rndRef}
         default={fitToWindow(
           {
-            // Open in the bottom-left corner.
-            x: 22,
-            y: window.innerHeight - 578,
+            // Open at the saved position, defaulting to the bottom-left corner.
+            x: savedPosition?.x ?? 22,
+            y: savedPosition?.y ?? window.innerHeight - 578,
             width: 384,
             height: 550,
           },
@@ -407,9 +414,12 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
         )}
         enableResizing={false}
         dragHandleClassName="drag-handle"
+        cancel={`.${PANEL_NO_DRAG}`}
         bounds="parent"
         style={{ pointerEvents: "auto" }}
-        e
+        onDragStop={(_event, data) =>
+          usePlotPanelStore.getState().setPosition("appearance", { x: data.x, y: data.y })
+        }
         onMouseDown={() => bringToFront()}
         onPointerDown={() => bringToFront()}
       >
@@ -423,14 +433,14 @@ const AppearanceModal: React.FC<AppearanceModalProps> = ({
           onDrop={handleDrop}
         >
           {/* Header */}
-          <div className="flex items-center justify-between p-2 bg-gray-200 border-b-2 border-gray-300 drag-handle cursor-move shrink-0">
-            <div className="flex items-center gap-2">
-              {getPlotTypeIcon(plotType)}
-              <h2 className="text-base font-semibold text-gray-800">
-                {formatTitleWithUUID(plotTitle || "Plot")}
-              </h2>
-            </div>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between gap-2 p-2 bg-gray-200 border-b-2 border-gray-300 drag-handle cursor-move shrink-0">
+            <PanelPlotPicker
+              kind="appearance"
+              plotId={panelPlotId}
+              plotType={plotType}
+              title={plotTitle || "Plot"}
+            />
+            <div className="flex shrink-0 items-center gap-1">
               {/* Debug info (temporary) */}
               {/* <span className="text-xs text-gray-500 mr-2">
                 {historyIndex + 1}/{history.length}

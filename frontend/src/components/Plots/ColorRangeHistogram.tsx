@@ -1,8 +1,9 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Lock, LockOpen, X } from "lucide-react";
+import { Lock, LockOpen, MoveVertical, Scissors } from "lucide-react";
 
 import plotlyColorscales from "./plotly_colorscales_plotlyjs.json";
 import Tooltip from "../Tooltip";
+import { LogChartIcon } from "./UtilComponents";
 import { engineeringFormatter, type AxisUnitMeta } from "../../utils/engineeringFormat";
 import {
   FULL_RANGE,
@@ -43,7 +44,6 @@ type Props = {
   onLogCountsChange: (on: boolean) => void;
   /** `final` is false for temporary previews while dragging. */
   onChange: (range: ColorRange, final: boolean) => void;
-  onClose: () => void;
 };
 
 const scales = plotlyColorscales as unknown as Record<string, [number, string][]>;
@@ -51,9 +51,6 @@ const FALLBACK_SCALE: [number, string][] = [
   [0, "#e5e7eb"],
   [1, "#374151"],
 ];
-// The color strip spans x 0-10 of the drawing; bars start at BAR_START.
-const BAR_START = 14;
-
 const colorStops = (name: string): [number, string][] => {
   const stops = scales[name.toLowerCase().replace(/_r$/, "")] ?? FALLBACK_SCALE;
   return /_r$/i.test(name)
@@ -88,7 +85,6 @@ const ColorRangeHistogram = ({
   logCounts,
   onLogCountsChange,
   onChange,
-  onClose,
 }: Props) => {
   // React's ids contain characters that url(#...) does not accept.
   const gradientId = `color-range-${useId().replace(/[^\w-]/g, "")}`;
@@ -278,7 +274,7 @@ const ColorRangeHistogram = ({
   };
 
   const footerButton =
-    "rounded px-1 py-0.5 text-[0.625rem] font-medium text-gray-600 hover:bg-gray-100 qimchi-dark-hover-plain disabled:cursor-not-allowed disabled:opacity-50";
+    "rounded p-1 text-gray-600 hover:bg-gray-100 qimchi-dark-hover-plain disabled:cursor-not-allowed disabled:opacity-50";
 
   const endLabel = (end: End) => {
     const percent = end === "low" ? low : high;
@@ -293,7 +289,7 @@ const ColorRangeHistogram = ({
       : { top: `calc(${100 - percent}% + 4px)` };
     const name = end === "low" ? "Lower end" : "Upper end";
     return (
-      <div className="pointer-events-auto absolute right-0 left-3.5 z-10" style={position}>
+      <div className="pointer-events-auto absolute right-0 left-0 z-10" style={position}>
         {editing?.end === end ? (
           <span className="flex items-center gap-0.5 rounded bg-white px-0.5 shadow-sm">
             <input
@@ -308,9 +304,11 @@ const ColorRangeHistogram = ({
               }}
               onBlur={() => finishEditing(true)}
               onPointerDown={(event) => event.stopPropagation()}
-              className="w-full min-w-0 rounded border border-blue-400 px-0.5 text-[0.625rem] tabular-nums outline-none"
+              className="w-full min-w-0 rounded border border-blue-400 px-0.5 text-[0.6875rem] tabular-nums outline-none"
             />
-            {unitText && <span className="shrink-0 text-[0.625rem] text-gray-500">{unitText}</span>}
+            {unitText && (
+              <span className="shrink-0 text-[0.6875rem] text-gray-500">{unitText}</span>
+            )}
           </span>
         ) : (
           <button
@@ -319,7 +317,7 @@ const ColorRangeHistogram = ({
             onPointerDown={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
             onClick={() => startEditing(end)}
-            className="float-right max-w-full truncate rounded bg-white/85 px-0.5 text-[0.625rem] font-medium tabular-nums text-gray-700 hover:text-blue-600 dark:bg-gray-800/85"
+            className="float-right max-w-full truncate rounded bg-white/60 px-0.5 text-[0.6875rem] font-medium tabular-nums text-gray-700 hover:text-blue-600 dark:bg-gray-800/60"
           >
             {histogram ? format(fromPercent(histogram, percent)) : ""}
           </button>
@@ -366,7 +364,7 @@ const ColorRangeHistogram = ({
     return Array.from(counts, (count, bin) => ({
       bin,
       count,
-      width: count && peak ? Math.max(0.6, scale(count) * (100 - BAR_START)) : 0,
+      width: count && peak ? Math.max(0.6, scale(count) * 100) : 0,
     }));
   }, [histogram, logCounts]);
   const binTitle = (bin: number, count: number) =>
@@ -386,47 +384,8 @@ const ColorRangeHistogram = ({
     <div
       role="group"
       aria-label="Color range histogram"
-      className="flex w-28 shrink-0 flex-col self-stretch border-l border-gray-200 bg-white py-1.5 pr-1.5 pl-1 font-sans select-none"
+      className="flex w-24 shrink-0 flex-col self-stretch border-l border-gray-200 bg-white px-1.5 py-1.5 font-sans select-none"
     >
-      <div className="mb-1 flex items-center gap-0.5 pl-0.5">
-        <span className="min-w-0 flex-1 truncate text-[0.6875rem] font-medium text-gray-700">
-          Color range
-        </span>
-        <Tooltip
-          content={
-            locked
-              ? "Unlock and follow the data range"
-              : "Lock these values while the data range changes"
-          }
-          position="left"
-        >
-          <button
-            type="button"
-            onClick={toggleLock}
-            disabled={!histogram}
-            aria-label="Lock color range values"
-            aria-pressed={Boolean(locked)}
-            className={`rounded p-0.5 disabled:opacity-50 ${
-              locked
-                ? "bg-amber-100 text-amber-700"
-                : "qimchi-dark-hover-plain text-gray-500 hover:bg-gray-100"
-            }`}
-          >
-            {locked ? <Lock size={12} /> : <LockOpen size={12} />}
-          </button>
-        </Tooltip>
-        <Tooltip content="Close the histogram (Z)" position="left">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close color histogram"
-            className="qimchi-dark-hover-plain rounded p-0.5 text-gray-500 hover:bg-gray-100"
-          >
-            <X size={12} />
-          </button>
-        </Tooltip>
-      </div>
-
       {histogram && histogram.max > histogram.min ? (
         <div
           ref={axisRef}
@@ -458,11 +417,10 @@ const ColorRangeHistogram = ({
                 ))}
               </linearGradient>
             </defs>
-            <rect x="0" y="0" width="10" height={bins} fill={`url(#${gradientId})`} />
             <g className="text-gray-300" fill="currentColor">
               {bars.map(({ bin, count, width }) =>
                 width && !inRange(bin) ? (
-                  <rect key={bin} x={BAR_START} y={bins - 1 - bin} width={width} height={0.85}>
+                  <rect key={bin} x={0} y={bins - 1 - bin} width={width} height={0.85}>
                     <title>{binTitle(bin, count)}</title>
                   </rect>
                 ) : null,
@@ -471,7 +429,7 @@ const ColorRangeHistogram = ({
             <g fill={`url(#${gradientId})`}>
               {bars.map(({ bin, count, width }) =>
                 width && inRange(bin) ? (
-                  <rect key={bin} x={BAR_START} y={bins - 1 - bin} width={width} height={0.85}>
+                  <rect key={bin} x={0} y={bins - 1 - bin} width={width} height={0.85}>
                     <title>{binTitle(bin, count)}</title>
                   </rect>
                 ) : null,
@@ -503,8 +461,9 @@ const ColorRangeHistogram = ({
             className={footerButton}
             disabled={!histogram || sameRange([low, high], full)}
             onClick={() => commit(full)}
+            aria-label="Show the whole range"
           >
-            Full
+            <MoveVertical size={13} />
           </button>
         </Tooltip>
         <Tooltip content="Leave out the lowest and highest 1% of points" position="left">
@@ -513,8 +472,9 @@ const ColorRangeHistogram = ({
             className={footerButton}
             disabled={!histogram || histogram.max <= histogram.min}
             onClick={() => histogram && commit(clipOutliers(histogram))}
+            aria-label="Leave out the outermost 1% of points"
           >
-            Clip
+            <Scissors size={13} />
           </button>
         </Tooltip>
         <Tooltip content="Count the points on a log scale" position="left">
@@ -523,8 +483,28 @@ const ColorRangeHistogram = ({
             aria-pressed={logCounts}
             className={`${footerButton} ${logCounts ? "bg-blue-100 text-blue-700" : ""}`}
             onClick={() => onLogCountsChange(!logCounts)}
+            aria-label="Count the points on a log scale"
           >
-            Log
+            <LogChartIcon size={13} />
+          </button>
+        </Tooltip>
+        <Tooltip
+          content={
+            locked
+              ? "Unlock and follow the data range"
+              : "Lock these values while the data range changes"
+          }
+          position="left"
+        >
+          <button
+            type="button"
+            onClick={toggleLock}
+            disabled={!histogram}
+            aria-label="Lock color range values"
+            aria-pressed={Boolean(locked)}
+            className={`${footerButton} ${locked ? "bg-amber-100 text-amber-700" : ""}`}
+          >
+            {locked ? <Lock size={13} /> : <LockOpen size={13} />}
           </button>
         </Tooltip>
       </div>

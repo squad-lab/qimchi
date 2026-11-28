@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from "react";
 import { Panel } from "react-resizable-panels";
+import { PLOT_PANEL_KINDS, usePlotPanelStore } from "../stores/plotPanelStore";
 import {
   ChartScatter,
   CopyPlus,
@@ -470,6 +471,33 @@ const Viewer = ({
 
     return plotConfigs[0].id;
   }, [plotConfigs, selectedPlotId]);
+
+  // The Appearance and Filters panels follow the selected plot
+  const panelsFollowRef = useRef(effectiveSelectedPlotId);
+  useEffect(() => {
+    if (panelsFollowRef.current === effectiveSelectedPlotId) return;
+    panelsFollowRef.current = effectiveSelectedPlotId;
+    const { open, orphaned, openPanel, closePanel } = usePlotPanelStore.getState();
+    for (const kind of PLOT_PANEL_KINDS) {
+      if (!effectiveSelectedPlotId) {
+        // The last plot was closed, so the panel goes with it.
+        if (orphaned[kind]) closePanel(kind);
+      } else if ((open[kind] || orphaned[kind]) && open[kind] !== effectiveSelectedPlotId) {
+        // A panel whose plot was closed moves to the plot selected in its place.
+        openPanel(kind, effectiveSelectedPlotId);
+      }
+    }
+  }, [effectiveSelectedPlotId]);
+  useEffect(
+    () =>
+      usePlotPanelStore.subscribe((state, previous) => {
+        for (const kind of PLOT_PANEL_KINDS) {
+          const id = state.open[kind];
+          if (id && id !== previous.open[kind]) setSelectedPlotId(id);
+        }
+      }),
+    [],
+  );
 
   const dispatchSelectedPlotShortcut = useCallback(
     (
