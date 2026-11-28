@@ -54,17 +54,17 @@ const selectedNames = async (page: Page) => {
 test("the Basket always keeps a measurement selected", async ({ page }) => {
   await fillBasket(page);
 
-  // Adding more items preserves the initial selection.
-  await expect.poll(() => selectedNames(page)).toEqual([NAMES[0]]);
-  await expect(page.getByText(`Selected: ${NAMES[0]}`)).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: `Select ${NAMES[0]}` })).toBeChecked();
+  // The measurement added last is selected.
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[3]]);
+  await expect(page.getByText(`Selected: ${NAMES[3]}`)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: `Select ${NAMES[3]}` })).toBeChecked();
 
   // A nonempty Basket keeps one item selected.
-  await page.getByRole("checkbox", { name: `Select ${NAMES[0]}` }).click();
-  await card(page, NAMES[0])
-    .getByText(NAMES[0], { exact: true })
+  await page.getByRole("checkbox", { name: `Select ${NAMES[3]}` }).click();
+  await card(page, NAMES[3])
+    .getByText(NAMES[3], { exact: true })
     .click({ modifiers: ["Control"] });
-  await expect.poll(() => selectedNames(page)).toEqual([NAMES[0]]);
+  await expect.poll(() => selectedNames(page)).toEqual([NAMES[3]]);
 
   // Removal selects the nearest item and persists that choice.
   await card(page, NAMES[2]).getByText(NAMES[2], { exact: true }).click();
