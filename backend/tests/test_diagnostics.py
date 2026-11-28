@@ -314,3 +314,106 @@ def test_the_log_keeps_writing_after_uvicorn_configures_logging(tmp_path, monkey
         importlib.reload(logger_module)
 
     assert "written after uvicorn started" in text
+
+
+def test_resource_line_reports_cpu_per_group_and_webview_role():
+    webview = _group(3, 600) | {
+        "cpu": 20.4,
+        "kinds": {
+            "gpu": {"count": 1, "private": 100 << 20, "cpu": 8.0},
+            "renderer": {"count": 2, "private": 500 << 20, "cpu": 12.4},
+        },
+    }
+    current = _fake_sample(
+        cores=8,
+        qimchi=_group(1, 400) | {"cpu": 3.2},
+        workers=_group(4, 800) | {"cpu": 40.0},
+        chrome=_group(9, 1200) | {"cpu": 11.0},
+        webview=webview,
+        system={"available": 8 << 30, "percent": 50.0, "cpu": 90.0},
+    )
+
+    line = diagnostics.format_sample(current, None)
+
+    assert (
+        "cpu of 8 cores qimchi 3%, workers 40%, chrome 11%, "
+        "webview 20% (renderer 12%, gpu 8%), system 90%"
+    ) in line
+
+
+def test_first_sample_omits_cpu_and_next_sample_counts_work_since_it(monkeypatch):
+    monkeypatch.setattr(diagnostics, "_cpu", diagnostics._CpuMeter())
+
+    first = diagnostics.sample()
+    assert "cpu" not in first["qimchi"]
+    assert "cpu of" not in diagnostics.format_sample(first, None)
+
+    deadline = time.process_time() + 0.3
+    while time.process_time() < deadline:
+        pass
+    second = diagnostics.sample()
+
+    assert second["qimchi"]["cpu"] > 0
+    assert "cpu of" in diagnostics.format_sample(second, None)
+
+
+def test_cpu_counts_a_new_process_fully_and_resets_for_a_reused_pid():
+    meter = diagnostics._CpuMeter()
+
+    class _Proc:
+        def __init__(self, pid, created, seconds):
+            self.pid, self._created, self._seconds = pid, created, seconds
+
+        def cpu_times(self):
+            return type("T", (), {"user": self._seconds, "system": 0.0})()
+
+        def create_time(self):
+            return self._created
+
+    seen = {1: (100.0, 5.0)}
+    assert meter.used(_Proc(1, 100.0, 7.5), 200.0, seen) == 2.5
+    assert meter.used(_Proc(2, 250.0, 1.0), 200.0, seen) == 1.0
+    assert meter.used(_Proc(1, 300.0, 1.0), 200.0, seen) == 1.0
+    assert meter.used(_Proc(3, 150.0, 9.0), 200.0, seen) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_busy_page_is_logged_and_quiet_page_is_not():
+    records: list[logging.LogRecord] = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    diagnostics.frontend_logger.addHandler(handler)
+    try:
+        for busy in (2400.0, 120.0):
+            await diagnostics.client_log(
+                diagnostics.ClientLog(
+                    level="info",
+                    long_tasks=12,
+                    long_task_ms=busy,
+                    longest_task_ms=900,
+                    period_ms=60_000,
+                )
+            )
+    finally:
+        diagnostics.frontend_logger.removeHandler(handler)
+
+    info = [r.getMessage() for r in records if r.levelno >= logging.INFO]
+    assert info == [
+        "[page] busy 2.4 s of the last 60 s in 12 long tasks (longest 900 ms)"
+    ]
+
+
+def test_system_cpu_is_measured_between_samples_across_threads(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(diagnostics, "_cpu", diagnostics._CpuMeter())
+    # Each sample on a fresh thread, as asyncio.to_thread may do.
+    samples = []
+    for _ in range(3):
+        with ThreadPoolExecutor(1) as pool:
+            samples.append(pool.submit(diagnostics.sample).result())
+        time.sleep(0.2)
+
+    assert "cpu" not in samples[0]["system"]
+    for later in samples[1:]:
+        assert 0 <= later["system"]["cpu"] <= 100

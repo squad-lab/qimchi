@@ -9,6 +9,10 @@ export interface ClientLogEntry {
   source?: string;
   heap_used?: number;
   heap_total?: number;
+  long_tasks?: number;
+  long_task_ms?: number;
+  longest_task_ms?: number;
+  period_ms?: number;
 }
 
 /** Send a page error (or a heap heartbeat) to the app log. Never throws. */
