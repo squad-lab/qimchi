@@ -190,9 +190,77 @@ def _memory(proc) -> tuple[int, int]:
     return rss, int(private)
 
 
+class _CpuMeter:
+    """Track CPU time used by each process between samples."""
+
+    def __init__(self) -> None:
+        self._seen: dict[int, tuple[float, float]] = {}
+        self._last: float | None = None
+        self._system: tuple[float, float] | None = None
+        self._lock = threading.Lock()
+
+    def system(self, psutil) -> float | None:
+        """
+        Return the machine-wide CPU use since the previous call.
+
+        ``psutil.cpu_percent`` keeps a separate previous reading for each thread.
+        Samples may run on different pool threads, so compare the cumulative CPU
+        times here instead.
+
+        """
+        times = psutil.cpu_times()
+        # Match psutil: Linux includes guest time in user time, and I/O wait is idle.
+        total = float(sum(times)) - sum(
+            getattr(times, name, 0.0) for name in ("guest", "guest_nice")
+        )
+        busy = total - float(times.idle) - getattr(times, "iowait", 0.0)
+        with self._lock:
+            previous, self._system = self._system, (busy, total)
+        if previous is None or total <= previous[1]:
+            return None
+        return 100.0 * (busy - previous[0]) / (total - previous[1])
+
+    def begin(self) -> tuple[float | None, float, dict[int, tuple[float, float]]]:
+        with self._lock:
+            now = time.time()
+            last, self._last = self._last, now
+            seen, self._seen = self._seen, {}
+            return last, now, seen
+
+    def used(self, proc, last: float | None, seen: dict) -> float:
+        """
+        Return CPU seconds used since ``last``.
+
+        Return 0 for a process first seen after the interval began if it was
+        already running at that point.
+
+        """
+        times = proc.cpu_times()
+        total = float(times.user + times.system)
+        created = float(proc.create_time())
+        with self._lock:
+            self._seen[proc.pid] = (created, total)
+        previous = seen.get(proc.pid)
+        if previous is not None and previous[0] == created:
+            return max(0.0, total - previous[1])
+        return total if last is not None and created >= last else 0.0
+
+
+_cpu = _CpuMeter()
+
+
 def sample() -> dict[str, Any]:
     """One measurement of Qimchi's processes, the system and the gauges."""
     import psutil
+
+    last, now, seen = _cpu.begin()
+    cores = psutil.cpu_count() or 1
+
+    def share(seconds: float) -> float:
+        """Convert CPU seconds to the machine-wide percentage shown by Task Manager."""
+        if last is None or now <= last:
+            return 0.0
+        return 100.0 * seconds / ((now - last) * cores)
 
     me = psutil.Process()
     groups: dict[str, list] = {
@@ -225,27 +293,39 @@ def sample() -> dict[str, Any]:
             groups["webview"].extend(extra)
 
     result: dict[str, Any] = {"time": datetime.now().isoformat(timespec="seconds")}
+    result["cores"] = cores
     for group, procs in groups.items():
         rss = private = count = 0
-        kinds: dict[str, dict[str, int]] = {}
+        cpu = 0.0
+        kinds: dict[str, dict[str, Any]] = {}
         for proc in procs:
             try:
                 r, p = _memory(proc)
             except Exception:
                 continue
+            try:
+                used = _cpu.used(proc, last, seen)
+            except Exception:
+                used = 0.0
             rss += r
             private += p
+            cpu += used
             count += 1
             if group == "webview":
                 try:
                     kind = kinds.setdefault(
-                        _webview_kind(proc), {"count": 0, "private": 0}
+                        _webview_kind(proc), {"count": 0, "private": 0, "cpu": 0.0}
                     )
                 except Exception:
                     continue
                 kind["count"] += 1
                 kind["private"] += p
+                kind["cpu"] += used
         result[group] = {"count": count, "rss": rss, "private": private}
+        if last is not None:
+            result[group]["cpu"] = share(cpu)
+            for kind in kinds.values():
+                kind["cpu"] = share(kind["cpu"])
         if kinds:
             result[group]["kinds"] = kinds
     if not webview_available:
@@ -255,7 +335,6 @@ def sample() -> dict[str, Any]:
         result["threads"] = me.num_threads()
         handles = me.num_handles() if hasattr(me, "num_handles") else me.num_fds()
         result["handles"] = handles
-        result["cpu_percent"] = me.cpu_percent(interval=None)
     except Exception:
         pass
     try:
@@ -264,6 +343,9 @@ def sample() -> dict[str, Any]:
             "available": int(memory.available),
             "percent": memory.percent,
         }
+        system_cpu = _cpu.system(psutil)
+        if system_cpu is not None:
+            result["system"]["cpu"] = system_cpu
     except Exception:
         pass
     result["gauges"] = _gauge_values()
@@ -288,9 +370,35 @@ def _kind_order(name: str) -> int:
     return _WEBVIEW_KIND_ORDER.index(name) if name in _WEBVIEW_KIND_ORDER else 99
 
 
-def _format_kind(name: str, data: dict[str, int]) -> str:
+def _format_kind(name: str, data: dict[str, Any]) -> str:
     count = f"{data['count']}x " if data["count"] > 1 else ""
     return f"{name} {count}{_mb(data['private'])}"
+
+
+def _format_cpu(current: dict[str, Any]) -> str | None:
+    parts = []
+    for group in ("qimchi", "workers", "chrome", "webview"):
+        data = current.get(group)
+        if not data or "cpu" not in data:
+            continue
+        part = f"{group} {data['cpu']:.0f}%"
+        kinds = data.get("kinds")
+        if kinds:
+            part += (
+                " ("
+                + ", ".join(
+                    f"{name} {kinds[name].get('cpu', 0.0):.0f}%"
+                    for name in sorted(kinds, key=_kind_order)
+                )
+                + ")"
+            )
+        parts.append(part)
+    if not parts:
+        return None
+    system = (current.get("system") or {}).get("cpu")
+    cores = current.get("cores")
+    text = (f"cpu of {cores} cores " if cores else "cpu ") + ", ".join(parts)
+    return text + (f", system {system:.0f}%" if system is not None else "")
 
 
 def format_sample(current: dict[str, Any], baseline: dict[str, Any] | None) -> str:
@@ -319,6 +427,9 @@ def format_sample(current: dict[str, Any], baseline: dict[str, Any] | None) -> s
     if baseline is not None:
         delta = (total - _total(baseline)) / _MB
         line += f" ({delta:+.0f} MB since start)"
+    cpu = _format_cpu(current)
+    if cpu:
+        line += f" | {cpu}"
     if "threads" in current:
         line += f" | threads {current['threads']} handles {current.get('handles', '?')}"
     system = current.get("system")
@@ -362,13 +473,18 @@ class _Sampler:
         return current
 
     async def run(self, interval: float) -> None:
+        started = time.monotonic()
         while True:
             # Not in the background pool: long downloads would delay the
             # samples taken while they run.
             await asyncio.to_thread(self.snapshot)
-            await asyncio.sleep(interval)
+            # Sample more often during startup, when slowdowns are most likely.
+            early = time.monotonic() - started < _EARLY_SECONDS
+            await asyncio.sleep(min(interval, _EARLY_INTERVAL) if early else interval)
 
 
+_EARLY_SECONDS = 300
+_EARLY_INTERVAL = 15.0
 sampler = _Sampler()
 
 
@@ -479,6 +595,7 @@ def quiet_polling_access_log() -> None:
 # --------------------------------------------------------------------------- #
 frontend_logger = logging.getLogger("qimchi.frontend")
 _page_heap: dict[str, float] = {}
+_PAGE_BUSY_LOG_MS = 500
 _CLIENT_LOG_LIMIT = 60  # per minute
 _client_log_times: deque[float] = deque()
 _client_log_dropped = 0
@@ -491,6 +608,10 @@ class ClientLog(BaseModel):
     source: str | None = Field(default=None, max_length=200)
     heap_used: float | None = None
     heap_total: float | None = None
+    long_tasks: int | None = Field(default=None, ge=0)
+    long_task_ms: float | None = Field(default=None, ge=0)
+    longest_task_ms: float | None = Field(default=None, ge=0)
+    period_ms: float | None = Field(default=None, gt=0)
 
 
 def _allow_client_log(now: float) -> bool:
@@ -504,14 +625,29 @@ def _allow_client_log(now: float) -> bool:
     return True
 
 
+def _log_page_busy(entry: ClientLog) -> None:
+    busy = entry.long_task_ms or 0.0
+    period = f" of the last {entry.period_ms / 1000:.0f} s" if entry.period_ms else ""
+    frontend_logger.log(
+        logging.INFO if busy >= _PAGE_BUSY_LOG_MS else logging.DEBUG,
+        "[page] busy %.1f s%s in %d long tasks (longest %.0f ms)",
+        busy / 1000,
+        period,
+        entry.long_tasks,
+        entry.longest_task_ms or 0.0,
+    )
+
+
 @router.post("/client-log")
 async def client_log(entry: ClientLog) -> dict:
-    """Record an error from the page, or its JS heap size (a heartbeat)."""
+    """Record a page error or a heartbeat containing heap and long-task data."""
     global _client_log_dropped
     if entry.heap_used is not None:
         _page_heap["used"] = entry.heap_used
         if entry.heap_total is not None:
             _page_heap["total"] = entry.heap_total
+    if entry.long_tasks:
+        _log_page_busy(entry)
     if not entry.message:
         return {"logged": False}
     if not _allow_client_log(time.monotonic()):
