@@ -20,11 +20,29 @@ describe("sliderText", () => {
   });
 
   it("shows the number for a numeric slider", () => {
-    expect(sliderText(field, 0.5)).toBe("0.500000");
+    expect(sliderText(field, 0.5)).toBe("0.5");
   });
 
   it("falls back to the number when a value has no label", () => {
-    expect(sliderText(param, 7)).toBe("7.000000");
+    expect(sliderText(param, 7)).toBe("7");
+  });
+
+  it("shows values with the SI prefix that suits the slider's range", () => {
+    const gate = {
+      min: -3.04e-4,
+      max: 5.46e-4,
+      step: 1e-5,
+      value: 0,
+      unit: {
+        unit: "V",
+        unit_text: "V",
+        engineering_scale: 1,
+        engineering_units_text: { "-6": "µV", "-3": "mV", "0": "V" },
+      },
+    };
+    expect(sliderText(gate, -5.4e-5)).toBe("−54 µV");
+    const plain = { ...gate, unit: { unit: "", unit_text: "", engineering_units_text: {} } };
+    expect(sliderText(plain, -5.4e-5)).toBe("−54µ");
   });
 });
 

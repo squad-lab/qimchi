@@ -174,8 +174,20 @@ def test_slider_configuration_handles_ranges_singletons_and_bad_coords():
         .expand_dims(bad=["not-numeric", "still-not-numeric"])
     )
     config = plots.gen_slider_config(dataset, ["x", "bad"])
+    units = {name: config[name].pop("unit") for name in ("sweep", "single")}
     assert config["sweep"] == {"min": 0.0, "max": 2.0, "step": 1.0, "value": 0.0}
     assert config["single"] == {"min": 7.0, "max": 7.0, "step": 1.0, "value": 7.0}
+    assert units["single"]["label"] == "single"
+
+
+def test_slider_carries_its_unit_for_si_prefixes():
+    dataset = _dataset().assign_coords(
+        sweep=("sweep", [1e-4, 2e-4, 3e-4], {"units": "V", "long_name": "Gate"})
+    )
+    unit = plots.gen_slider_config(dataset, ["x"])["sweep"]["unit"]
+    assert unit["label"] == "Gate"
+    assert unit["unit_text"] == "V"
+    assert unit["engineering_units_text"]["-6"] == "µV"
 
 
 def test_data_slicing_uses_nearest_and_duplicate_coordinate_fallback():

@@ -1,4 +1,5 @@
 import type { SliderConfig, SliderReduction } from "../components/interfaces";
+import { engineeringFormatter } from "./engineeringFormat";
 
 export const SLIDER_REDUCTIONS: readonly SliderReduction[] = ["mean", "std"];
 
@@ -20,9 +21,13 @@ export const withSliderMode = (
 export const sliderChanged = (a?: SliderConfig, b?: SliderConfig): boolean =>
   a?.value !== b?.value || a?.mode !== b?.mode;
 
-/** Format a slider index as its label when labels are available. */
+/**
+ * Format a slider value as its label, or use the SI prefix selected for the
+ * slider's range, matching the plot axes.
+ */
 export const sliderText = (config: SliderConfig, value: number): string =>
-  config.labels?.[Math.round(value)] ?? value.toFixed(6);
+  config.labels?.[Math.round(value)] ??
+  engineeringFormatter(config.unit, [config.min, config.max])(value);
 
 /** Merge backend slider definitions with valid values and modes from the current plot state. */
 export const visibleSliders = (

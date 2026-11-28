@@ -45,6 +45,7 @@ from .models import (
     PlotResponse,
     ReleasePlotContextsRequest,
 )
+from .units import axis_display_definition, resolve_axis_definition
 
 # FastAPI router for plot endpoints
 router = APIRouter()
@@ -340,6 +341,13 @@ def variable_dimensions(dataset: xr.Dataset, variables: List[str]) -> set:
     }
 
 
+def _slider_unit(dataset: xr.Dataset, dim: str) -> Dict:
+    """The dimension's unit, so the page can show slider values with SI prefixes."""
+    shown = axis_display_definition(resolve_axis_definition(dataset, {}, dim))
+    keys = ("label", "unit", "unit_text", "engineering_scale", "engineering_units_text")
+    return {key: shown[key] for key in keys if key in shown}
+
+
 def gen_slider_config(
     dataset: xr.Dataset, indeps: List[str], deps: Optional[List[str]] = None
 ) -> Dict:
@@ -371,6 +379,7 @@ def gen_slider_config(
                     "max": float(unique_vals.max()),
                     "step": step,
                     "value": float(unique_vals.min()),  # Initial slider position.
+                    "unit": _slider_unit(dataset, dim),
                 }
                 logger.debug(
                     f"Generated slider for dimension '{dim}': {slider_config[dim]}"
@@ -383,6 +392,7 @@ def gen_slider_config(
                     "max": val,
                     "step": 1.0,
                     "value": val,
+                    "unit": _slider_unit(dataset, dim),
                 }
 
         except Exception as e:
