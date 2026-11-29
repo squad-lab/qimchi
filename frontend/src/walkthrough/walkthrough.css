@@ -264,7 +264,8 @@ p.qimchi-walkthrough-path {
 
 /* Render detached panels above the overlay. */
 .driver-active .fixed:has([data-tour="filters-panel"]),
-.driver-active .fixed:has([data-tour="appearance-panel"]) {
+.driver-active .fixed:has([data-tour="appearance-panel"]),
+.driver-active .fixed:has(> * > [role="dialog"][aria-label="LineCut"]) {
   z-index: 10001 !important;
 }
 

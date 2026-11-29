@@ -35,7 +35,7 @@ LOGO_FILE = "qimchi_logo.nc"
 REVEAL_FILE = "measurement2.nc"
 _OLD_FILES = ["whos_that_qubit.nc"]
 
-LIVE_ROW_INTERVAL = 0.12  # Produces the full live logo in about 20 seconds.
+LIVE_ROW_INTERVAL = 0.18  # Produces the full live logo in about 30 seconds.
 
 _DEMO_ATTRS = {
     "Sample Name": "Qimchi demo",
