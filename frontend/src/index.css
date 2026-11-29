@@ -1021,3 +1021,32 @@ select:not([multiple]) {
   outline: 2px solid #61afef;
   outline-offset: 2px;
 }
+
+/* Draw attention to unseen release highlights, then slide the prompt and panel out from the rail. */
+@keyframes qimchi-twinkle {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.15) rotate(12deg);
+  }
+}
+@keyframes qimchi-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qimchi-twinkle {
+    animation: qimchi-twinkle 1.8s ease-in-out 1s 3;
+  }
+  .qimchi-slide-in {
+    animation: qimchi-slide-in 180ms ease-out;
+  }
+}
