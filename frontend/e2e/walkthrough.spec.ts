@@ -169,6 +169,9 @@ async function mockDemoApi(page: Page): Promise<DemoApi> {
   return state;
 }
 
+// Allow enough time for the full walkthrough, which takes about 30 seconds.
+test.describe.configure({ timeout: 60_000 });
+
 const card = (page: Page) => page.locator(".driver-popover");
 const cardTitle = (page: Page) => page.locator(".driver-popover-title");
 const cardButton = (page: Page, name: string) => card(page).getByRole("button", { name });
@@ -284,6 +287,12 @@ test("walks through the demo measurements from start to finish", async ({ page }
   expect(JSON.stringify(settings.document)).toContain('"recreateCustomPlots":false');
 
   await cardButton(page, "Next").click();
+  await expect(cardTitle(page)).toHaveText("Follow the newest line");
+  // The step highlights the live heat map, the first plot in the Viewer.
+  const livePlot = page.locator("[data-plot-id]").first();
+  await livePlot.hover();
+  await livePlot.getByRole("button", { name: "LineCut Tool" }).click();
+  await page.getByRole("button", { name: "Follow the newest line" }).click();
   await expect(cardTitle(page)).toHaveText("Plot your own measurements live");
   await expect(card(page).getByRole("link", { name: "Qimchi-Connect" })).toHaveAttribute(
     "href",
@@ -314,6 +323,25 @@ test("walks through the demo measurements from start to finish", async ({ page }
   const basket = page.locator('[data-tour="basket"]');
   await expect(basket.getByText(/measurement2/).first()).toBeAttached();
   await expect(basket.getByText(/qimchi_logo|qimchi-demo/)).toHaveCount(0);
+});
+
+test("applies the suggested filter on request", async ({ page }) => {
+  await mockDemoApi(page);
+  await mockSettingsApi(page);
+  await page.goto("/");
+
+  await startFromHelp(page);
+  await cardButton(page, "Let's go").click();
+  await addLogoFromExplorer(page);
+  await expect(cardTitle(page)).toHaveText("Your first plot");
+  await cardButton(page, "Next").click();
+  await openPlotTool(page, "filters");
+  await expect(cardTitle(page)).toHaveText("Try a filter");
+
+  await cardButton(page, "Do it for me").click();
+  await expect(cardTitle(page)).toHaveText("Appearance");
+  const tile = page.locator("[data-plot-id]").first();
+  await expect(tile.getByRole("button", { name: "Edit filters" })).toContainText("1");
 });
 
 test("starts from the sidebar rail", async ({ page }) => {
@@ -595,6 +623,9 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await cardButton(page, "Start the measurement").click();
   await expect(plots).toHaveCount(3);
   await next();
+  await expect(cardTitle(page)).toHaveText("Follow the newest line");
+  await cardButton(page, "Do it for me").click();
+  await expect(cardTitle(page)).toHaveText("Plot your own measurements live");
   await next();
   await cardButton(page, "Show me").click();
   await expect(cardTitle(page)).toHaveText("Who's that Poqémon?");

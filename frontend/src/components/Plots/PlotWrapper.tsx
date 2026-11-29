@@ -3072,7 +3072,11 @@ const PlotWrapper: React.FC<Props> = ({
           | "toggle-color-histogram"
           | "reset-plot"
           | "send-to-notes"
-          | "export-images";
+          | "export-images"
+          | "apply-filters"
+          | "follow-newest-line"
+          | "leave-linecut";
+        filters?: AppliedFilter[];
       }>;
 
       if (!plotConfig?.id || ce.detail?.id !== plotConfig.id) {
@@ -3082,6 +3086,18 @@ const PlotWrapper: React.FC<Props> = ({
       const action = ce.detail?.action;
       if (action === "enter-linecut") {
         enterLineCutMode();
+      } else if (action === "apply-filters" && ce.detail.filters) {
+        handleFiltersApply(ce.detail.filters);
+        setPlotFilters(plotConfig.id, ce.detail.filters);
+      } else if (action === "follow-newest-line") {
+        if (!isLivePlot) return;
+        if (!isLineCutActive) enterLineCutMode();
+        setIsFollowingFrontier(true);
+      } else if (action === "leave-linecut") {
+        stopFollowingFrontier();
+        setIsLineCutActive(false);
+        setLineCutAxis(null);
+        setLineCutPreviewJson(null);
       } else if (action === "open-filters") {
         if (isFiltersModalOpen) handleFiltersModalClose();
         else handleFiltersModalOpen();
