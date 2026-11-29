@@ -5,6 +5,9 @@ import { mockLiveHeatmapApi } from "./liveHeatmap";
 import { mockSettingsApi } from "./settingsMock";
 import { FILTER_LABELS } from "../src/utils/filterNames";
 
+// Opening two live plots can take longer when several tests run in parallel.
+test.describe.configure({ timeout: 60_000 });
+
 type MockState = Awaited<ReturnType<typeof mockLiveHeatmapApi>>;
 
 const panel = (page: Page) => page.locator('[data-tour="filters-panel"]');
@@ -51,7 +54,7 @@ async function filterTabs(page: Page): Promise<Locator[]> {
 
 for (const type of ["heatmap", "line"] as const) {
   test(`each filter offered for a ${type} sends its own filter key`, async ({ page }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(150_000);
     const state = await openFilters(page, type);
     const tabs = await filterTabs(page);
     expect(tabs.length).toBeGreaterThan(type === "heatmap" ? 20 : 10);
