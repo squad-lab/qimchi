@@ -38,6 +38,8 @@ export interface UserSettings {
     plotWidth: PlotWidthPercent;
     /** Whether the first-launch walkthrough has been offered. */
     walkthroughSeen: boolean;
+    /** Last release whose highlights the user opened, such as "0.7.3". */
+    lastSeenVersion: string;
   };
   plots: {
     plottingBehaviour: PlottingBehaviour;
@@ -96,7 +98,13 @@ export const CLOSED_PLOTS_LIMIT = { min: 1, max: 100, recommended: 25 } as const
 export const LINE_CUT_MARKER_STEPS = [2, 3, 5, 10, 20] as const;
 
 export const FACTORY_SETTINGS: UserSettings = {
-  general: { theme: "system", zoom: 1, plotWidth: 50, walkthroughSeen: false },
+  general: {
+    theme: "system",
+    zoom: 1,
+    plotWidth: 50,
+    walkthroughSeen: false,
+    lastSeenVersion: "",
+  },
   plots: {
     plottingBehaviour: "heatmapOrLine",
     squarify: false,
