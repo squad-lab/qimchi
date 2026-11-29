@@ -2,7 +2,7 @@
 
 ### v0.7.3 - Unreleased
 
-- [Feature] Plot titles identify QCoDeS runs by number and name, Quantify datasets by name and TUID, and files by name and folder. Source details appear below the title, line cuts name their axes, and long names are shortened in the middle.
+- [Feature] Plot titles identify QCoDeS runs by number and name, Quantify datasets by name and TUID, and files by name and folder. Source details appear below the title, LineCuts name their axes, and long names are shortened in the middle.
 - [Feature] Exported QCoDeS images include the run number in their filenames, including images sent to Notes.
 - [Feature] QCoDeS metadata includes a run summary with the experiment, sample, name, and record count.
 - [Feature] Plot setups save variables, filters, sliders, appearance, and width to the library or a file for reuse with other measurements. Library setups can be renamed or deleted, and compatible setups restore Composer axes.
@@ -11,10 +11,27 @@
 - [Feature] The Composer supports multiple X fields and allows fields to be dragged between axes. Requests from the Composer or a plot setup that would create more than 30 plots require confirmation.
 - [Feature] Independent coordinates can be plotted as LinePlot Y or HeatMap Z values when they span the chosen axes. Dimensions without coordinates can be plotted by position.
 - [Feature] Elicit measurements retain names containing spaces or dollar signs and decode stored attributes, including units from Elicit analysis functions. Metadata includes the measurement name, date, duration, pinnable gate voltages, notebook code, instruments, and pulse program. Point times are shown as seconds since the first point, and downloaded groups retain Elicit-compatible names and attributes.
-- [Feature] A slider can show the mean or sample standard deviation across its dimension instead of selecting one value, for example to average repeated QCoDeS sweeps. The axis title describes the reduction, such as "Current, mean over repetition".
+- [Feature] A slider can show the mean or sample standard deviation across its dimension instead of selecting one value. This can, for example, average repeated QCoDeS sweeps. The axis title describes the reduction, such as "Current, mean over repetition".
 - [Feature] Normalize can divide by the largest magnitude or calculate z-scores by subtracting the mean and dividing by the standard deviation. Either method can operate on a whole heat map or on each row or column. Normalized axes show "normalized" or "z-score" instead of the original unit.
-- [Feature] HeatMaps include a color histogram beside the plot, opened with Z or the button above LineCut. Its handles set the color range; values can also be entered directly or clipped to exclude the outermost 1% of points. Locking preserves the selected values as the data changes, including during live measurements. The histogram controls the same Color Range setting as the Appearance panel.
+- [Feature] HeatMaps include a color histogram beside the plot, opened with Z or the button above LineCut. Drag its handles or enter values to set the color range, clip the outermost 1% of points, and lock the range while data changes. The histogram controls the deprecated Color Range setting in Appearance.
+- [Feature] FFT shows the amplitude at each frequency in a LinePlot or along either HeatMap axis. LineCut is unavailable on FFT results because their axes no longer represent the measurement coordinates.
+- [Feature] Butterworth filters smooth data or isolate fast changes without shifting features.
+- [Feature] Sobel Edges highlights transitions in HeatMaps.
+- [Feature] Find Lines uses the Radon transform to detect straight lines, draw them on a HeatMap, and report their slopes. LineCut is unavailable on these results because their axes no longer represent the measurement coordinates.
+- [Feature] Line Direction uses the structure tensor to show local line orientation and report the dominant slope.
+- [Feature] The Viewer has one shared Appearance panel and one shared Filters panel. Each follows the selected plot, whether it is selected by clicking, with a number key, or from the panel's plot list. If that plot closes, the panel moves to the first remaining plot.
+- [Feature] Pressing F or A again closes the selected plot's Filters or Appearance panel.
+- [Feature] Settings has a Filters section for choosing which filters appear and in what order, separately for HeatMaps and LinePlots. The Filters panel links to this section and reports how many filters are hidden. A hidden filter remains available on any plot already using it.
+- [Feature] Data sliders show their values with SI prefixes and units, as the plot axes do, for example "−54 µV" instead of "-0.000054".
+- [Feature] Adding measurements to the Basket selects the one added last.
 - [Feature] Explorer times use UTC by default and can use local time through Settings. Hovering over a time shows both.
+- [Feature] Axis ticks can use Fewer, Normal, or More round-numbered values. An individual plot can instead use a fixed interval from a chosen starting value, such as every 0.05 V. This replaces the "Number of Ticks" field, which could not produce every requested count.
+- [Feature] After an update, a What's New button in the sidebar summarizes the release. Returning users see a brief prompt once, while first-time users continue with the walkthrough.
+- [Feature] The walkthrough can apply its suggested filter and start a live LineCut following the newest line on request. It also explains the new plot controls and keyboard shortcuts.
+- [Fix] Pressing Escape in Settings or Help closes only that window, not the plot's Filters and Appearance panels behind it.
+- [Fix] Qimchi no longer starts several hidden Chrome processes for image export during launch. It prepares one export worker after 30 seconds and starts others only when needed, reducing startup CPU and memory use.
+- [Fix] Qimchi instances started at the same time now bind to different server ports. Previously, a port race could connect the second instance to the first instance's server.
+- [Fix] Exporting a plot theme from Appearance or filters from Filters now saves the file in the desktop app.
 - [Fix] QCoDeS runs and date groups can again be downloaded from the Explorer, Basket, and Viewer. Each run becomes a NetCDF file containing the same axes, metadata, and library marks.
 - [Fix] Downloaded databases include their most recent changes. Previously, a QCoDeS database downloaded during or shortly after a measurement could be missing its latest runs.
 - [Fix] QCoDeS runs from different databases open correctly at the same time. Previously, plotting or downloading runs from two databases at once could show a run from the wrong database or fail.
@@ -23,21 +40,26 @@
 - [Fix] QCoDeS runs retain setpoint axes when values repeat. Repeated sweeps gain a `repetition` axis, and noisy 2D raster readbacks are gridded by row.
 - [Fix] Evenly stepped QCoDeS ramps recorded against time can serve as axes. Singleton axes no longer create one-row heat maps, and constant parameters sort last.
 - [Fix] Default heat maps skip axis pairs that share one sweep dimension.
-- [Fix] QCoDeS databases and date folders can be hearted, trashed and tagged in the Explorer; their runs follow those folder marks.
+- [Fix] QCoDeS databases and date folders can be marked as favorites, moved to the trash, or tagged in the Explorer; their runs follow those folder marks.
+- [Fix] Grid and tick colors set in Appearance now take effect; default colors continue to follow the light or dark theme. Minor ticks have their own visibility control and are configured as divisions of each major interval.
+- [Fix] Axes in units that cannot take an SI prefix, such as V²/Hz, show the power of ten in the axis title, for example "intensity (10⁻⁹ V²/Hz)", instead of displaying every tick as 0. Units written with Hz remain in Hz rather than being rewritten in seconds. Hover labels place these units beside the quantity name so a prefix cannot be mistaken for part of the unit.
+- [Fix] Switching an axis to a logarithmic scale is instant again. It could freeze the page and exhaust its memory, especially when the axis contained very small values. Logarithmic axes now show ticks as powers of ten.
+- [Fix] Resetting a plot from its side buttons while its Filters panel is open now clears the panel too. Previously, the next filter applied there brought back the filters from before the reset.
 - [Fix] The Explorer shows and sorts by each QCoDeS run's start time. Previously, every run in a database showed the database file's modification time.
 - [Fix] Notifications expire on time while new ones arrive.
 - [Fix] NetCDF, HDF5, and Zarr files containing xarray DataTrees, including Elicit files, open as groups in the Explorer instead of as empty measurements. Files with several groups use a tree icon and open like folders; files with one group are listed as that measurement. Groups inherit file metadata, include the group and file in plot titles, and no longer create one-row heat maps from single-value axes.
-- [Fix] DataTree groups can be hearted, trashed, tagged and noted separately or through their file, like QCoDeS runs. A group downloads as a NetCDF file with its notes and library record; downloading the container still returns the whole file.
+- [Fix] DataTree groups can be marked as favorites, moved to the trash, tagged, and noted separately or through their file, like QCoDeS runs. A group downloads as a NetCDF file with its notes and library record; downloading the container still returns the whole file.
 - [Fix] After a live measurement ends, Qimchi can open it from its group in a NetCDF, HDF5, or Zarr file. This includes Elicit measurements, which previously failed to load after ending.
 - [Fix] The pinned-parameters window keeps showing values from the measurement where they were pinned instead of switching to the newest Basket item.
-- [Fix] Hover labels use enough digits to distinguish neighbouring values in narrow sweeps. Unitless values also receive SI prefixes when needed, so a stored value such as 200 pA no longer displays as 0.
+- [Fix] Hover labels use enough digits to distinguish neighboring values in narrow sweeps. Unitless values also receive SI prefixes when needed, so a stored value such as 200 pA no longer displays as 0.
 - [Fix] Derivative axis titles show names containing carets, tildes or dollar signs, such as Elicit's coordinate names, instead of a typesetting error.
 - [Fix] Derivatives are skipped when every point on the selected axis has the same value. A notice explains why instead of leaving the plot empty.
-- [Misc] Explorer scans of folders with many Zarr stores are faster the first time.
+- [Misc] Initial Explorer scans are faster for folders containing many Zarr stores.
 - [Misc] Measurement loading and plotting no longer wait for downloads, image exports, Send to Notes, or live-registry checks. Downloads also avoid recompressing data that is already compressed.
 - [Misc] QCoDeS databases are read with the bundled QCoDeS 0.59, which opens databases up to schema version 9 and upgrades older ones in place.
 - [Misc] Live measurements use Qimchi-Connect 0.4. Each refresh fetches only new rows and the row currently in progress instead of the entire measurement.
-- [Misc] The Appearance panel marks Color Range for deprecation in favor of the plot's Color histogram.
+- [Misc] The HeatMap color histogram uses full-width bars and compact icon controls, leaving more room for the plot.
+- [Misc] The app log records CPU use for each part of Qimchi and long tasks in the browser. It samples more often during the first minutes after launch to help diagnose slowdowns.
 - [Misc] The desktop apps and the Docker image run on Python 3.14. Running from source still works with Python 3.13.
 - [Misc] Citation metadata includes the Zenodo DOI and Dr. Vincent Mourik as an author.
 
