@@ -2958,7 +2958,7 @@ test = [
 
 [[package]]
 name = "qimchi-connect"
-version = "0.4.0"
+version = "0.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -2966,9 +2966,9 @@ dependencies = [
     { name = "xarray" },
     { name = "zarr" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e2/a7/90c75bd2db90747d4ef238688802614b337fb737cdd70c58d45582d85d09/qimchi_connect-0.4.0.tar.gz", hash = "sha256:11c3cd0578b1583d34ce394e9dfa1e0974ce6daa52c6b8e3d767ecdc0449ea62", size = 242587, upload-time = "2026-11-10T21:36:35.739Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5f/10/77b49729da2e0c35a5a207c7cc717b3000035b47c0662e2cc91d839cc0cb/qimchi_connect-0.4.1.tar.gz", hash = "sha256:08b8b25b92523ff9b9ee8c12015a7febb8498b62ebcf5a2116ff133f2aa3b80b", size = 249342, upload-time = "2026-11-18T20:34:43.811Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/dd/a7dae167676f8cdf0bedcd456a96564d0d8b57b758f150752c69646d1c95/qimchi_connect-0.4.0-py3-none-any.whl", hash = "sha256:24982c090a404be05fa68ae7b534dd245a28499ecedc618fdb5efe3978cb95fa", size = 44003, upload-time = "2026-11-10T21:36:34.584Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/78/14bdf35459bda5a0c5000e5ba519e6a53ccab26b660c58009207ddd1a745/qimchi_connect-0.4.1-py3-none-any.whl", hash = "sha256:da8cae764ee622eaf3ca78dd2ae820672ab5228e020e27ca64a356708062ba7f", size = 44589, upload-time = "2026-11-18T20:34:42.705Z" },
 ]
 
 [[package]]
