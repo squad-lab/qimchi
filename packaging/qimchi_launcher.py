@@ -1146,6 +1146,8 @@ def _bind_server_socket(preferred: int, host: str = "127.0.0.1"):
             else:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((host, port))
+            # Linux may let another SO_REUSEADDR socket bind this port before listening starts.
+            sock.listen()
             return sock
         except OSError:
             sock.close()
