@@ -38,7 +38,7 @@ dependencies = [
     "portalocker~=3.2.0",
     "xarray~=2026.2.0",
     "zarr>=3.1.6,<4",
-    "qimchi-connect~=0.4.0",
+    "qimchi-connect~=0.4.2",
     # "qanary",  # the measurement side; installed separately now
     "sqlmodel>=0.0.24",
     "alembic>=1.14",

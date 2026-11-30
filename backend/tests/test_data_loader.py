@@ -481,6 +481,32 @@ class TestLiveRowAccumulation:
         assert np.array_equal(values[1:4], fresh["signal"].values[1:4]), "folded in"
         assert np.isnan(values[4:]).all(), "the unmeasured tail stays empty"
 
+    def test_snapshot_read_during_rewrite_is_fetched_again(self, monkeypatch):
+        monkeypatch.setattr(data_loader, "_EMPTY_SNAPSHOT_WAIT", 0)
+        whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
+        asked = self._serve(monkeypatch, [xr.Dataset(), whole])
+
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        assert len(asked) == 2
+        assert "signal" in loaded.obj
+        assert data_loader._LIVE_ACCUM["m-acc"]["rows"] == 2
+
+    def test_snapshot_that_stays_empty_uses_cached_rows(self, monkeypatch):
+        monkeypatch.setattr(data_loader, "_EMPTY_SNAPSHOT_WAIT", 0)
+        whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
+        self._serve(monkeypatch, [whole, xr.Dataset()])
+
+        data_loader.load_data_sync("memory://m-acc")
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        assert np.array_equal(
+            loaded.obj["signal"].values[:2], whole["signal"].values[:2]
+        )
+        assert data_loader._LIVE_ACCUM["m-acc"]["rows"] == 2, (
+            "cached rows are preserved"
+        )
+
     def test_rows_from_a_differently_shaped_run_force_a_whole_refetch(
         self, monkeypatch
     ):
