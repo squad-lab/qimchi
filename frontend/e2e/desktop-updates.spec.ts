@@ -84,6 +84,7 @@ test("Settings sections follow the intended order", async ({ page }) => {
     "Explorer",
     "Live",
     "Plots",
+    "Filters",
     "HeatMap",
     "LinePlot",
     "Export",
