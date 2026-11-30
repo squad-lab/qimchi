@@ -1480,6 +1480,8 @@ def _remember_live_rows(
 ) -> xr.Dataset:
     """Cache a full snapshot when its producer supports row requests."""
     rows = dataset.encoding.get("qimchi_connect_rows") or {}
+    if not dataset.data_vars:
+        return dataset
     nbytes = int(dataset.nbytes)
     with _LIVE_ACCUM_LOCK:
         if not rows.get("append_dim") or not _room_for_live_rows(
@@ -1553,6 +1555,38 @@ def _merge_live_rows(
         rows.get("rows_total"),
     )
     return merged
+
+
+_EMPTY_SNAPSHOT_RETRIES = 3
+_EMPTY_SNAPSHOT_WAIT = 0.05
+
+
+def _fetch_live_snapshot(measurement_id: str, ws_url: Any, **extra: Any) -> xr.Dataset:
+    """
+    Fetch a snapshot, retrying briefly if it has no variables.
+
+    Qanary sometimes empties its in-memory store before rewriting it.
+    Qimchi-Connect 0.4.1 and older may return an empty snapshot during this
+    interval.
+
+    """
+    dataset = live_client.open_live_measurement_sync(
+        measurement_id, ws_url=ws_url, **extra
+    )
+    for _ in range(_EMPTY_SNAPSHOT_RETRIES):
+        if dataset.data_vars:
+            break
+        time.sleep(_EMPTY_SNAPSHOT_WAIT)
+        dataset = live_client.open_live_measurement_sync(
+            measurement_id, ws_url=ws_url, **extra
+        )
+    return dataset
+
+
+def _held_live_snapshot(measurement_id: str) -> Optional[xr.Dataset]:
+    with _LIVE_ACCUM_LOCK:
+        cached = _LIVE_ACCUM.get(measurement_id)
+        return cached["dataset"].copy(deep=False) if cached else None
 
 
 def _live_since_rows(measurement_id: str, info: Dict[str, Any]) -> Optional[int]:
@@ -1697,13 +1731,21 @@ class LiveMemoryProvider:
                 # Older producers never create a row cache, so they receive no
                 # start_row parameter.
                 extra = {"since_rows": since_rows} if since_rows else {}
-                dataset = live_client.open_live_measurement_sync(
-                    measurement_id, ws_url=ws_url, **extra
+                dataset = _fetch_live_snapshot(measurement_id, ws_url, **extra)
+                held = (
+                    None if dataset.data_vars else _held_live_snapshot(measurement_id)
                 )
-                merged = _merge_live_rows(
-                    measurement_id, info, dataset, _LIVE_ACCUM.get(measurement_id)
+                merged = (
+                    None
+                    if held is not None
+                    else _merge_live_rows(
+                        measurement_id, info, dataset, _LIVE_ACCUM.get(measurement_id)
+                    )
                 )
-                if merged is not None:
+                if held is not None:
+                    # Keep showing the last snapshot until the next refresh.
+                    dataset = held
+                elif merged is not None:
                     dataset = merged
                 else:
                     if since_rows and (
@@ -1711,9 +1753,7 @@ class LiveMemoryProvider:
                     ).get("rows_from"):
                         # Rows that cannot be folded into what is held: start
                         # again from a whole snapshot rather than plot a gap.
-                        dataset = live_client.open_live_measurement_sync(
-                            measurement_id, ws_url=ws_url
-                        )
+                        dataset = _fetch_live_snapshot(measurement_id, ws_url)
                     dataset = _remember_live_rows(measurement_id, info, dataset)
                 source = dataset.encoding.get("qimchi_connect_source", {})
                 fmt = source.get("source_format", "live")

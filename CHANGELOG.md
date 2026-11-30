@@ -31,6 +31,7 @@
 - [Fix] Pressing Escape in Settings or Help closes only that window, not the plot's Filters and Appearance panels behind it.
 - [Fix] Qimchi no longer starts several hidden Chrome processes for image export during launch. It prepares one export worker after 30 seconds and starts others only when needed, reducing startup CPU and memory use.
 - [Fix] Qimchi instances started at the same time now bind to different server ports. Previously, a port race could connect the second instance to the first instance's server.
+- [Fix] Live Qanary measurements remain visible while Qanary rewrites its in-memory store. Qimchi retries reads that return an empty snapshot and keeps showing the last complete data until the next refresh.
 - [Fix] Exporting a plot theme from Appearance or filters from Filters now saves the file in the desktop app.
 - [Fix] QCoDeS runs and date groups can again be downloaded from the Explorer, Basket, and Viewer. Each run becomes a NetCDF file containing the same axes, metadata, and library marks.
 - [Fix] Downloaded databases include their most recent changes. Previously, a QCoDeS database downloaded during or shortly after a measurement could be missing its latest runs.
