@@ -1325,15 +1325,19 @@ def list_qcodes_runs(db_path: str | Path) -> list[dict[str, Any]]:
     if not path.exists() or not path.is_file():
         raise DatasetResolutionError(f"QCoDeS database file not found: {path}")
 
+    query = """
+        SELECT run_id, name, result_table_name, run_timestamp{guid}
+        FROM runs
+        ORDER BY run_id DESC
+    """
     try:
-        rows = _read_qcodes_sqlite(
-            path,
-            """
-            SELECT run_id, name, result_table_name, run_timestamp
-            FROM runs
-            ORDER BY run_id DESC
-            """,
-        )
+        try:
+            rows = _read_qcodes_sqlite(path, query.format(guid=", guid"))
+        except sqlite3.OperationalError:
+            # Not every SQLite file with a runs table is from QCoDeS.
+            rows = [
+                (*row, None) for row in _read_qcodes_sqlite(path, query.format(guid=""))
+            ]
     except Exception as exc:
         raise DatasetResolutionError(
             f"Failed to read runs from QCoDeS DB '{path}': {exc}"
@@ -1341,13 +1345,14 @@ def list_qcodes_runs(db_path: str | Path) -> list[dict[str, Any]]:
 
     runs: list[dict[str, Any]] = []
     for row in rows:
-        run_id, name, result_table_name, run_timestamp = row
+        run_id, name, result_table_name, run_timestamp, guid = row
         runs.append(
             {
                 "run_id": int(run_id),
                 "name": name,
                 "result_table_name": result_table_name,
                 "run_timestamp": run_timestamp,
+                "guid": guid,
             }
         )
     return runs

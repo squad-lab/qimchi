@@ -31,7 +31,9 @@ async function mockLibraryApi(page: Page, options: LibraryOptions = {}) {
   const { dbReady = true, dbError = null } = options;
 
   // One tag exists, and the first measurement is hearted and carries it.
-  const tags = [{ id: 1, name: "cold" }];
+  const tags: { id: number; name: string; color?: string | null }[] = [
+    { id: 1, name: "cold", color: "#ef4444" },
+  ];
   const states = [
     {
       uuid: "u1",
@@ -67,6 +69,19 @@ async function mockLibraryApi(page: Page, options: LibraryOptions = {}) {
       } else {
         await route.fulfill({ json: dbReady ? tags : [], status: dbReady ? 200 : 503 });
       }
+    } else if (path.startsWith("/library/tags/") && request.method() === "PATCH") {
+      const tag = tags.find((t) => `/library/tags/${t.id}` === path)!;
+      Object.assign(tag, request.postDataJSON());
+      await route.fulfill({ json: tag });
+    } else if (path === "/library/tag") {
+      const { uuid, tag_id: tagId, add } = request.postDataJSON();
+      const state = states.find((s) => s.uuid === uuid);
+      if (state) {
+        state.tags = add
+          ? [...new Set([...state.tags, tagId])]
+          : state.tags.filter((t) => t !== tagId);
+      }
+      await route.fulfill({ json: state?.tags ?? [] });
     } else if (path.startsWith("/library/")) {
       await route.fulfill({ json: {} });
     } else if (path === "/load-attrs/") {
@@ -326,5 +341,72 @@ test.describe("folders", () => {
     }, inside);
     await expect(page.locator('[data-tour="basket"]').getByText(/3-99999999/)).toHaveCount(0);
     await expect(folderRow(page).getByRole("button", { name: "Restore from trash" })).toBeVisible();
+  });
+});
+
+test.describe("tag colors", () => {
+  test.beforeEach(async ({ page }) => {
+    await mockLibraryApi(page);
+    await page.goto("/");
+    await loadExplorer(page);
+  });
+
+  const tagButton = (page: Page) =>
+    page
+      .locator("[data-level]")
+      .filter({ hasText: /1-aaaaaaaa/ })
+      .getByRole("button", { name: "Edit tags" });
+
+  test("a measurement with one tag shows that tag's color", async ({ page }) => {
+    await expect(tagButton(page)).toHaveCSS("color", "rgb(239, 68, 68)");
+  });
+
+  test("a tag's color can be typed as a hex code", async ({ page }) => {
+    const patched = page.waitForRequest(
+      (request) => request.method() === "PATCH" && request.url().endsWith("/library/tags/1"),
+    );
+    await tagButton(page).click();
+    await page.getByRole("button", { name: "Color of tag cold" }).click();
+    await expect(page.getByLabel("Pick a color for cold")).toHaveValue("#ef4444");
+    await page.getByLabel("Hex color for cold").fill("3B82F6");
+    await page.getByLabel("Hex color for cold").press("Enter");
+
+    expect((await patched).postDataJSON()).toEqual({ color: "#3b82f6" });
+    await expect(tagButton(page)).toHaveCSS("color", "rgb(59, 130, 246)");
+  });
+
+  test("a measurement with several tags shows a neutral multi-tag icon", async ({ page }) => {
+    await tagButton(page).click();
+    await page.getByPlaceholder("New tag...").fill("warm");
+    await page.getByPlaceholder("New tag...").press("Enter");
+
+    await expect(tagButton(page)).toHaveAttribute("data-tag-count", "2");
+    // Neutral, not the first tag's red.
+    await expect(tagButton(page)).not.toHaveCSS("color", "rgb(239, 68, 68)");
+    await expect(tagButton(page).locator("svg")).toHaveClass(/lucide-tags/);
+  });
+
+  test("the full-window Explorer lists each row's tags", async ({ page }) => {
+    const chip = page.locator(".qimchi-row-tag", { hasText: "#cold" });
+    await expect(chip).toBeHidden();
+
+    await page.getByRole("button", { name: "Expand to full window" }).click();
+
+    await expect(chip).toBeVisible();
+    await expect(chip).toHaveCSS("color", "rgb(239, 68, 68)");
+  });
+
+  test("a hex code that is not a color is not saved", async ({ page }) => {
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PATCH") requests.push(request.url());
+    });
+    await tagButton(page).click();
+    await page.getByRole("button", { name: "Color of tag cold" }).click();
+    await page.getByLabel("Hex color for cold").fill("#12345");
+    await page.getByLabel("Hex color for cold").press("Enter");
+
+    await expect(page.getByLabel("Hex color for cold")).toHaveAttribute("aria-invalid", "true");
+    expect(requests).toEqual([]);
   });
 });

@@ -12,16 +12,15 @@ Resolution ladder, most authoritative first:
 2. ``attrs["guid"]`` -- QCoDeS mints a per-run GUID and ``to_xarray_dataset()``
    exports it, so ``.db``/``.sqlite`` runs carry a native identity too.
    Origin ``qcodes``.
-3. A **content signature** -- a uuid5 derived from the dataset's own structure
+3. ``attrs["tuid"]`` -- Quantify's per-run ID. Origin ``quantify``.
+4. A **content signature** -- a uuid5 derived from the dataset's own structure
    and identity-bearing attrs. Origin ``content``.
 
-Tier 3 deliberately writes nothing: no sidecar marker files, no attrs written
-back into the user's measurement files, and it works on read-only shares. The
-trade-off is that re-saving a dataset changes its signature (annotations are
-orphaned) and two byte-identical datasets resolve to the same UUID. Structure
-alone collides far too easily -- two sweeps of the same instrument have
-identical dims and variables -- so the signature also samples the coordinate
-*values*, which is what actually distinguishes one sweep from another.
+The final tier does not write sidecars or modify measurement attributes, so it
+works on read-only shares. ``identity_index.py`` associates the result with a
+file key so rewritten files retain their ID. Byte-identical datasets share an
+ID. The signature samples coordinate values because structure alone cannot
+distinguish repeated sweeps with the same dimensions and variables.
 
 """
 
@@ -35,6 +34,7 @@ import numpy as np
 import xarray as xr
 
 from ..logger import logger
+from .file_keys import native_id
 
 # Fixed namespace for Qimchi-derived UUIDs.
 # NOTE: Never change this: doing so re-keys every content-addressed measurement and orphans its annotations.
@@ -65,6 +65,23 @@ def folder_uuid(path: str) -> str:
     """
     normalized = os.path.normcase(os.path.abspath(path)).replace("\\", "/").rstrip("/")
     return str(uuid.uuid5(QIMCHI_NAMESPACE, f"folder:{normalized}"))
+
+
+def live_uuid(measurement_id: str) -> str:
+    """Return a UUID for a live measurement without a native ID."""
+    return str(uuid.uuid5(QIMCHI_NAMESPACE, f"live:{measurement_id}"))
+
+
+def qcodes_database_uuid(first_guid: str, day: str | None = None) -> str:
+    """
+    Return the UUID of a QCoDeS database or one date group within it.
+
+    The first run's GUID keeps the result stable when the database is moved or
+    renamed.
+
+    """
+    suffix = f"#date={day}" if day else ""
+    return str(uuid.uuid5(QIMCHI_NAMESPACE, f"qcodes-db:{first_guid}{suffix}"))
 
 
 # How many values to sample from each end of a coordinate axis.
@@ -171,21 +188,14 @@ def _clean(value) -> str | None:
 
 def resolve_from_attrs(attrs: dict | None) -> tuple[str | None, str | None]:
     """
-    Try the two native-identity tiers, which need only attrs (no dataset load).
+    Return the native ID written by a measurement package.
 
-    Returns ``(uuid, origin)``, or ``(None, None)`` if neither applies and a
-    content signature is required.
+    This requires only attributes. Return ``(None, None)`` when a content
+    signature is required. See ``file_keys.native_id``.
 
     """
-    if not attrs:
-        return None, None
-    native = _clean(attrs.get("Measurement ID"))
-    if native:
-        return native, "qanary"
-    guid = _clean(attrs.get("guid"))
-    if guid:
-        return guid, "qcodes"
-    return None, None
+    found = native_id(attrs) if attrs else None
+    return found if found else (None, None)
 
 
 def resolve_identity(

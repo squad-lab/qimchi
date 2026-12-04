@@ -1,5 +1,8 @@
 """
-FastAPI endpoints for loading and saving notes associated with .zarr datasets.
+FastAPI endpoints for loading and saving measurement and sample notes.
+
+Measurement notes are stored by UUID (see ``identity_index.py``), so they
+survive file renames and moves. The adjacent ``.md`` sidecar is a copy.
 
 """
 
@@ -16,6 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import select
 
+from . import identity_index
+
 # Local imports
 from .data_loader import (
     _detect_filesystem_format,
@@ -24,10 +29,12 @@ from .data_loader import (
     load_xarray_dataset,
     resolve_to_disk_path,
 )
-from .db_models import LOCAL_USER_ID, Note, _utcnow
+from .db_models import LOCAL_USER_ID, Measurement, Note, _utcnow
 from .logger import logger
 from .models import NotesData, PathData
+from .shared import file_keys
 from .shared.db import require_db, session_scope
+from .shared.identity import folder_uuid, qcodes_database_uuid
 
 # Notes are DB-backed, so both endpoints are guarded. Loading must 503 rather
 # than return empty on a DB failure: an empty editor reads as "my notes are
@@ -76,22 +83,25 @@ def _db_get_note(uuid: str, run_id: int = 0) -> Tuple[str, datetime] | None:
         return note.body, note.updated_at
 
 
-def _db_get_qcodes_rollup(uuid: str) -> Tuple[str, datetime | None]:
+def _db_get_qcodes_rollup(db_path: str) -> Tuple[str, datetime | None]:
     """Build the overall QCoDeS view from the current notes for every run."""
+    run_ids = {
+        guid: run_id for run_id, guid in file_keys.qcodes_run_guids(db_path).items()
+    }
     with session_scope() as session:
         run_notes = session.exec(
-            select(Note.run_id, Note.body, Note.updated_at)
-            .where(
-                Note.uuid == uuid,
+            select(Note.uuid, Note.body, Note.updated_at).where(
+                Note.uuid.in_(list(run_ids)),
                 Note.user_id == LOCAL_USER_ID,
-                Note.run_id > 0,
+                Note.run_id == 0,
             )
-            .order_by(Note.run_id)
         ).all()
 
     entries: list[str] = []
     latest: datetime | None = None
-    for run_id, note_body, updated_at in run_notes:
+    for run_id, note_body, updated_at in sorted(
+        (run_ids[guid], body, updated) for guid, body, updated in run_notes
+    ):
         body = (note_body or "").rstrip()
         if not body:
             continue
@@ -127,13 +137,26 @@ def _db_upsert_note(
     return ts
 
 
+def _is_qcodes_database(path_ref: str) -> bool:
+    """Return whether a note targets a QCoDeS database rather than a run."""
+    return _is_qcodes_reference(path_ref) and "#" not in path_ref
+
+
+def _qcodes_database_note_uuid(db_path: str) -> str:
+    first_guid = file_keys.qcodes_first_guid(db_path)
+    return qcodes_database_uuid(first_guid) if first_guid else folder_uuid(db_path)
+
+
 def _note_db_identity(
     path_ref: str, uuid: str | None = None, run_id: int | None = None
 ) -> tuple[str, int]:
-    """Resolve the Qimchi UUID and optional QCoDeS run key for a note."""
-    clean_uuid = (uuid or "").strip()
-    if is_memory_reference(path_ref):
-        return clean_uuid or extract_measurement_id(path_ref), run_id or 0
+    """
+    Return a measurement note key as its UUID and run 0.
+
+    ``uuid`` is ignored: the measurement is found from ``path_ref``.
+
+    """
+    path_ref = path_ref.strip()
     if _is_qcodes_reference(path_ref):
         match = re.search(r"(?:^|&)run_id=(\d+)(?:&|$)", path_ref.partition("#")[2])
         path_run_id = int(match.group(1)) if match else None
@@ -142,15 +165,71 @@ def _note_db_identity(
                 status_code=400,
                 detail="QCoDeS note run_id does not match the dataset path",
             )
-        if not clean_uuid:
-            raise HTTPException(
-                status_code=400,
-                detail="QCoDeS notes require the measurement UUID registered in Qimchi",
-            )
-        return clean_uuid, run_id or path_run_id or 0
+        if _is_qcodes_database(path_ref):
+            return _qcodes_database_note_uuid(path_ref), 0
+    resolved, _origin = identity_index.resolve(path_ref)
+    if resolved:
+        return resolved, 0
+    # Keep notes for unreadable files under a path-based fallback key.
+    return f"path:{path_ref.replace(chr(92), '/')}", 0
+
+
+def _legacy_note_keys(path_ref: str) -> list[tuple[str, int]]:
+    """Return keys used before notes were stored by measurement UUID."""
+    path_ref = path_ref.strip()
+    if is_memory_reference(path_ref):
+        measurement_id = extract_measurement_id(path_ref)
+        return [(measurement_id, 0)] if measurement_id else []
+    disk, _, fragment = path_ref.partition("#")
+    if _is_qcodes_reference(path_ref):
+        with session_scope() as session:
+            database_uuid = session.exec(
+                select(Measurement.uuid).where(
+                    Measurement.abs_path == str(Path(disk)),
+                    Measurement.uuid_origin == "qimchi-qcodes-db",
+                )
+            ).first()
+        if not database_uuid:
+            return []
+        run = fragment.removeprefix("run_id=")
+        return [(database_uuid, int(run) if run.isdigit() else 0)]
     store, group = _split_datatree_group(Path(path_ref))
-    fallback = f"{store.stem}#{group}" if group is not None else Path(path_ref).stem
-    return clean_uuid or fallback, run_id or 0
+    return [(f"{store.stem}#{group}" if group is not None else Path(path_ref).stem, 0)]
+
+
+def _adopt_legacy_note(note_uuid: str, path_ref: str) -> None:
+    """
+    Copy an unclaimed legacy note to the first matching measurement opened.
+
+    """
+    if _db_get_note(note_uuid) is not None:
+        return
+    for key, run_id in _legacy_note_keys(path_ref):
+        with session_scope() as session:
+            legacy = session.get(Note, (f"legacy:{key}", LOCAL_USER_ID, run_id))
+            if legacy is None:
+                continue
+            session.add(
+                Note(
+                    uuid=note_uuid,
+                    user_id=LOCAL_USER_ID,
+                    run_id=0,
+                    body=legacy.body,
+                    updated_at=legacy.updated_at,
+                )
+            )
+            session.add(
+                Note(
+                    uuid=f"legacy-copied:{key}",
+                    user_id=LOCAL_USER_ID,
+                    run_id=run_id,
+                    body=legacy.body,
+                    updated_at=legacy.updated_at,
+                )
+            )
+            session.delete(legacy)
+            logger.info("Notes: moved the note stored as %r to %s", key, note_uuid)
+        return
 
 
 def _resolve_note_path(
@@ -713,6 +792,7 @@ def append_measurement_note(
 
     """
     note_uuid, note_run_id = _note_db_identity(path_ref, uuid, run_id)
+    _adopt_legacy_note(note_uuid, path_ref)
     dataset_uuid, notes_dir, notes_path = _measurement_notes_paths(measurement_path)
 
     prev = _db_get_note(note_uuid, note_run_id)
@@ -804,8 +884,10 @@ def _load_notes(path: PathData) -> Dict:
     # the legacy .md sidecar (then served from the DB).
     if path.note_scope != "sample":
         try:
-            if _is_qcodes_reference(path.path) and note_run_id == 0:
-                body, updated = _db_get_qcodes_rollup(note_uuid)
+            if not _is_qcodes_database(path.path):
+                _adopt_legacy_note(note_uuid, path.path)
+            if _is_qcodes_database(path.path):
+                body, updated = _db_get_qcodes_rollup(path.path.strip())
                 return {
                     "notes": body,
                     "last_saved": updated.isoformat() if updated else None,
@@ -946,6 +1028,8 @@ def _save_notes(data: NotesData) -> Dict:
             and not _is_qcodes_reference(data.path)
         )
         try:
+            if not _is_qcodes_database(data.path):
+                _adopt_legacy_note(note_uuid, data.path)
             prev = _db_get_note(note_uuid, note_run_id)
             previous_measurement_body = prev[0].rstrip() if prev else None
             # An empty save only matters when it clears an existing note. With

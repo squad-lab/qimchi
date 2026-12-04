@@ -1,12 +1,11 @@
-// Small popover for adding/removing/creating tags on a measurement, and for
-// renaming or deleting the tags themselves. Rendered in a portal so it isn't
-// clipped by the virtualized DirTree rows. Used by DirTree's per-row tag
-// button and its bulk tag button (see stores/libraryStore).
+// Add or remove measurement tags, and create, rename, color, or delete tags.
+// The portal prevents virtualized DirTree rows from clipping the popover.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
 
 import type { Tag } from "../services/libraryAPI";
+import TagColorPicker from "./TagColorPicker";
 
 interface Props {
   anchorEl: HTMLElement;
@@ -16,6 +15,8 @@ interface Props {
   onCreate: (name: string) => Promise<Tag | undefined>;
   /** Resolves to an error message when the new name is rejected. */
   onRename?: (tagId: number, name: string) => Promise<string | undefined>;
+  /** Set a tag color, or pass null to clear it. */
+  onColor?: (tagId: number, color: string | null) => void;
   onDelete?: (tagId: number) => Promise<void>;
   onClose: () => void;
 }
@@ -27,6 +28,7 @@ const TagPopover = ({
   onToggle,
   onCreate,
   onRename,
+  onColor,
   onDelete,
   onClose,
 }: Props) => {
@@ -39,13 +41,15 @@ const TagPopover = ({
   // Deleting a tag removes it from every measurement carrying it, so it is
   // confirmed inside the row rather than on the first click.
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  // Which tag's color choices are showing.
+  const [coloringId, setColoringId] = useState<number | null>(null);
 
   // Position under the anchor, clamped to the viewport. Computed during render
   // (the anchor element is stable for the popover's lifetime).
   const rect = anchorEl.getBoundingClientRect();
   const pos = {
     top: Math.min(rect.bottom + 4, window.innerHeight - 260),
-    left: Math.min(rect.left, window.innerWidth - 232),
+    left: Math.min(rect.left, window.innerWidth - 264),
   };
 
   useEffect(() => {
@@ -62,9 +66,10 @@ const TagPopover = ({
       if (e.key !== "Escape") return;
       // Esc backs out of a rename or a pending delete first, so it cannot
       // close the popover out from under an unfinished edit.
-      if (editingId !== null || confirmingId !== null) {
+      if (editingId !== null || confirmingId !== null || coloringId !== null) {
         setEditingId(null);
         setConfirmingId(null);
+        setColoringId(null);
         setError(null);
         return;
       }
@@ -76,7 +81,7 @@ const TagPopover = ({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onEsc);
     };
-  }, [anchorEl, onClose, editingId, confirmingId]);
+  }, [anchorEl, onClose, editingId, confirmingId, coloringId]);
 
   const handleCreate = async () => {
     const trimmed = name.trim();
@@ -199,57 +204,88 @@ const TagPopover = ({
             );
           }
 
+          const colorChoices = coloringId === tag.id && onColor && (
+            <TagColorPicker
+              name={tag.name}
+              color={tag.color}
+              onChange={(color) => onColor(tag.id, color)}
+            />
+          );
+
           return (
-            <div
-              key={tag.id}
-              className="group flex items-center rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-            >
-              <button
-                type="button"
-                onClick={() => onToggle(tag.id)}
-                className={`flex-1 min-w-0 flex items-center gap-2 px-2 py-1 text-left ${
-                  on ? "text-indigo-700 dark:text-indigo-300" : "text-gray-700 dark:text-gray-200"
-                }`}
-              >
-                <span
-                  className={`w-4 h-4 flex items-center justify-center rounded border shrink-0 ${
-                    on ? "bg-indigo-500 border-indigo-500" : "border-gray-300"
+            <div key={tag.id}>
+              <div className="group flex items-center rounded hover:bg-gray-100 dark:hover:bg-gray-700">
+                <button
+                  type="button"
+                  onClick={() => onToggle(tag.id)}
+                  className={`flex-1 min-w-0 flex items-center gap-2 px-2 py-1 text-left ${
+                    on ? "text-indigo-700 dark:text-indigo-300" : "text-gray-700 dark:text-gray-200"
                   }`}
                 >
-                  {on && <Check size={12} className="text-white" />}
-                </span>
-                <span className="truncate">#{tag.name}</span>
-                {(tag.count ?? 0) > 0 && (
-                  <span className="ml-auto text-[0.625rem] text-gray-400 shrink-0">
-                    {tag.count}
+                  <span
+                    className={`w-4 h-4 flex items-center justify-center rounded border shrink-0 ${
+                      on ? "bg-indigo-500 border-indigo-500" : "border-gray-300"
+                    }`}
+                  >
+                    {on && <Check size={12} className="text-white" />}
                   </span>
+                  <span className="truncate" style={tag.color ? { color: tag.color } : undefined}>
+                    #{tag.name}
+                  </span>
+                  {(tag.count ?? 0) > 0 && (
+                    <span className="ml-auto text-[0.625rem] text-gray-400 shrink-0">
+                      {tag.count}
+                    </span>
+                  )}
+                </button>
+                {onColor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setConfirmingId(null);
+                      setColoringId((id) => (id === tag.id ? null : tag.id));
+                    }}
+                    className="mr-0.5 flex shrink-0 items-center justify-center rounded p-1"
+                    aria-label={`Color of tag ${tag.name}`}
+                    aria-expanded={coloringId === tag.id}
+                    title="Tag color"
+                  >
+                    <span
+                      className={`block h-3 w-3 rounded-full border ${
+                        tag.color ? "border-black/10" : "border-gray-400 border-dashed"
+                      }`}
+                      style={tag.color ? { backgroundColor: tag.color } : undefined}
+                    />
+                  </button>
                 )}
-              </button>
-              {onRename && (
-                <button
-                  type="button"
-                  onClick={() => startRename(tag)}
-                  className="qimchi-tag-action qimchi-tag-action-edit p-1 mr-0.5 rounded shrink-0"
-                  aria-label={`Rename tag ${tag.name}`}
-                  title="Rename tag"
-                >
-                  <Pencil size={12} />
-                </button>
-              )}
-              {onDelete && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingId(null);
-                    setConfirmingId(tag.id);
-                  }}
-                  className="qimchi-tag-action qimchi-tag-action-delete p-1 mr-1 rounded shrink-0"
-                  aria-label={`Delete tag ${tag.name}`}
-                  title="Delete tag"
-                >
-                  <Trash2 size={12} />
-                </button>
-              )}
+                {onRename && (
+                  <button
+                    type="button"
+                    onClick={() => startRename(tag)}
+                    className="qimchi-tag-action qimchi-tag-action-edit p-1 mr-0.5 rounded shrink-0"
+                    aria-label={`Rename tag ${tag.name}`}
+                    title="Rename tag"
+                  >
+                    <Pencil size={12} />
+                  </button>
+                )}
+                {onDelete && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setConfirmingId(tag.id);
+                    }}
+                    className="qimchi-tag-action qimchi-tag-action-delete p-1 mr-1 rounded shrink-0"
+                    aria-label={`Delete tag ${tag.name}`}
+                    title="Delete tag"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                )}
+              </div>
+              {colorChoices}
             </div>
           );
         })}

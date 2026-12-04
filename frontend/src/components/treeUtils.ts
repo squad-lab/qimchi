@@ -15,6 +15,7 @@ export interface ApiNode {
   tags?: string[];
   children?: ApiNode[];
   lastModified?: number;
+  uuid?: string; // The backend uses this to distinguish between measurements
 }
 
 // NOTE: API for items that will go on the Tree
@@ -28,6 +29,7 @@ export interface TreeNode {
   tags?: string[];
   children?: TreeNode[];
   lastModified?: number;
+  uuid?: string;
 }
 
 /**
@@ -44,5 +46,6 @@ export const convertApiNode = (apiNode: ApiNode): TreeNode => {
     tags: apiNode.tags,
     children: apiNode.children ? apiNode.children.map(convertApiNode) : undefined,
     lastModified: apiNode.lastModified,
+    uuid: apiNode.uuid,
   };
 };

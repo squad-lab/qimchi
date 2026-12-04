@@ -112,3 +112,37 @@ class TestUsageCount:
 
         assert counts == {"aaa": 1, "bbb": 0}
         assert second.id != first.id
+
+
+class TestColor:
+    @pytest.mark.asyncio
+    async def test_tag_color_can_be_set_and_cleared(self):
+        tag = library._create_tag("cold")
+
+        colored = await library.rename_tag(
+            tag.id, library.RenameTagRequest(color="#3B82F6")
+        )
+        assert colored.color == "#3b82f6"
+        assert colored.name == "cold"
+        assert library._list_tags()[0].color == "#3b82f6"
+
+        cleared = await library.rename_tag(tag.id, library.RenameTagRequest(color=None))
+        assert cleared.color is None
+
+    @pytest.mark.asyncio
+    async def test_non_hex_tag_color_is_rejected(self):
+        tag = library._create_tag("cold")
+
+        with pytest.raises(HTTPException) as refused:
+            await library.rename_tag(tag.id, library.RenameTagRequest(color="blue"))
+
+        assert refused.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_unchanged_tag_update_is_rejected(self):
+        tag = library._create_tag("cold")
+
+        with pytest.raises(HTTPException) as refused:
+            await library.rename_tag(tag.id, library.RenameTagRequest())
+
+        assert refused.value.status_code == 400

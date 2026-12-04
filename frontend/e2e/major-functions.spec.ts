@@ -85,7 +85,6 @@ async function mockApplicationApi(page: Page): Promise<ApiState> {
             ds_name: "transport",
             exp_name: "device test",
             guid: "qcodes-guid-7",
-            qimchi_db_uuid: "qimchi-qcodes-db-uid",
             run_id: 7,
             run_timestamp: "2026-09-11 10:00:00+0000",
             sample_name: "sample-a",
@@ -380,7 +379,6 @@ test("saves QCoDeS run notes and loads their overall database rollup", async ({ 
   await expect.poll(() => state.saveNotesRequests.length).toBe(1);
   expect(state.saveNotesRequests[0].postDataJSON()).toMatchObject({
     path: "C:\\measurements\\runs.db#run_id=7",
-    uuid: "qimchi-qcodes-db-uid",
     run_id: 7,
     notes: "Run seven note",
     note_scope: "measurement",
@@ -395,10 +393,10 @@ test("saves QCoDeS run notes and loads their overall database rollup", async ({ 
     .find((body) => body.path === "C:\\measurements\\runs.db");
   expect(overallLoad).toMatchObject({
     path: "C:\\measurements\\runs.db",
-    uuid: "qimchi-qcodes-db-uid",
     note_scope: "measurement",
   });
   expect(overallLoad).not.toHaveProperty("run_id");
+  expect(overallLoad).not.toHaveProperty("uuid");
   await expect(editor).toBeDisabled();
 });
 

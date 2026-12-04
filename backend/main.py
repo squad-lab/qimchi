@@ -116,6 +116,19 @@ async def export_health() -> dict:
     return {"ok": True, "id": "qimchi", "dbReady": db_ready, "dbError": db_error}
 
 
+def _backfill_measurement_keys() -> None:
+    try:
+        from api.identity_index import backfill_annotated_measurements
+
+        count = backfill_annotated_measurements()
+        if count:
+            logging.getLogger("qimchi").info(
+                "Recorded the file keys of %d annotated measurements", count
+            )
+    except Exception:
+        logging.getLogger("qimchi").exception("Recording measurement keys failed")
+
+
 # FastAPI app instance with a lifespan handler to create/shutdown export workers
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -143,6 +156,7 @@ async def lifespan(app: FastAPI):
             await asyncio.to_thread(run_migrations)
             await asyncio.to_thread(seed_local_user)
             set_db_status(True, None)
+            background_pool.submit(_backfill_measurement_keys)
         except Exception as exc:
             logging.exception("Qimchi DB init failed (library features disabled)")
             set_db_status(False, f"{type(exc).__name__}: {exc}")
