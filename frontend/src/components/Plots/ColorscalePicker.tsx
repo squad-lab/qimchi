@@ -28,9 +28,9 @@ const scales = plotlyColorscales as unknown as Record<string, [number, string][]
 
 const gradient = (value: string, reversed: boolean) => {
   const stops = scales[value] ?? [];
-  const colours = stops.map(([position, colour]) => `${colour} ${position * 100}%`);
-  return colours.length
-    ? `linear-gradient(to ${reversed ? "left" : "right"}, ${colours.join(", ")})`
+  const colors = stops.map(([position, color]) => `${color} ${position * 100}%`);
+  return colors.length
+    ? `linear-gradient(to ${reversed ? "left" : "right"}, ${colors.join(", ")})`
     : "transparent";
 };
 

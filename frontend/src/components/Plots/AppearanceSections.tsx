@@ -525,7 +525,7 @@ export const LineStyleSection: React.FC<SectionProps> = ({ settings, updateSetti
 );
 
 interface ColormapSectionProps extends SectionProps {
-  /** The plot the colour range is relative to; omitted for defaults. */
+  /** The plot the color range is relative to; omitted for defaults. */
   plotJson?: any;
   showColorRange?: boolean;
   /** Preview a color scale; null clears the preview. */

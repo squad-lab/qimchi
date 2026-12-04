@@ -445,7 +445,7 @@ class QimchiFigure(ABC):
         self.ind = independents
         self.deps = dependents
         self.colors = colors
-        # HeatMap writes its colour range into the theme; the default is shared.
+        # HeatMaps write their color range into the theme; the default is shared.
         self.theme = deepcopy(theme)
         self.num_axes = num_axes
 
@@ -656,7 +656,7 @@ class Line(QimchiFigure):
         hover_template = f"{self.x_hover}<br>{self.y_hover}<extra></extra>"
 
         traces = dict(self.traces)
-        # Colour measured-vs-measured plots by their shared sweep.
+        # Color measured-vs-measured plots by their shared sweep.
         sweep = self._sweep_along_x()
         if sweep is not None:
             sweep_values, sweep_definition = sweep
@@ -679,7 +679,7 @@ class Line(QimchiFigure):
                 },
             }
             traces["mode"] = "lines+markers"
-            # Keep hover data separate from marker colours, which appearance
+            # Keep hover data separate from marker colors, which appearance
             # settings may replace. Plotly also misformats SI customdata.
             sweep_digits = hover_digits(sweep_values)
             traces["customdata"] = [
