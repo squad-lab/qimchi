@@ -8,6 +8,7 @@ import {
   forwardRef,
   useImperativeHandle,
 } from "react";
+import type { CSSProperties } from "react";
 import axios from "axios";
 import { createPortal } from "react-dom";
 import { PROD_BACKEND_URL } from "../config";
@@ -59,6 +60,7 @@ import {
   HeartCrack,
   Trash2,
   Tag as TagIcon,
+  Tags as TagsIcon,
   Grid3x3,
   ListTree,
 } from "lucide-react";
@@ -77,6 +79,7 @@ import {
   type VirtualParents,
 } from "../stores/libraryStore";
 import TagPopover from "./TagPopover";
+import { tagIconColor } from "../utils/tagColors";
 import TagFilterMenu from "./TagFilterMenu";
 import Tooltip from "./Tooltip";
 import RibbonFlyout from "./Plots/RibbonFlyout";
@@ -212,6 +215,7 @@ const DirTree = ({
   const setFilterHeartedOnly = useLibraryStore((s) => s.setFilterHeartedOnly);
   const setShowTrashed = useLibraryStore((s) => s.setShowTrashed);
   const setVirtualParents = useLibraryStore((s) => s.setVirtualParents);
+  const setPathUuids = useLibraryStore((s) => s.setPathUuids);
   const toggleSelectedTag = useLibraryStore((s) => s.toggleSelectedTag);
   const applyHeartMany = useLibraryStore((s) => s.applyHeartMany);
   const applyTrashMany = useLibraryStore((s) => s.applyTrashMany);
@@ -219,6 +223,7 @@ const DirTree = ({
   const createLibraryTag = useLibraryStore((s) => s.createTag);
   const renameLibraryTag = useLibraryStore((s) => s.renameTag);
   const deleteLibraryTag = useLibraryStore((s) => s.deleteTag);
+  const setLibraryTagColor = useLibraryStore((s) => s.setTagColor);
   const [bulkTagAnchor, setBulkTagAnchor] = useState<HTMLElement | null>(null);
   const clearSelectedTags = useLibraryStore((s) => s.clearSelectedTags);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
@@ -685,12 +690,16 @@ const DirTree = ({
     return index;
   }, [apiData]);
 
-  // Record date-group ancestry for QCoDeS runs, so folder actions include them.
+  // Record uuids for each measurement node, so that its marks follow it when its
+  // file moves, and the date-group ancestry of QCoDeS runs, so folder actions
+  // include them.
   useEffect(() => {
     const parents: VirtualParents = {};
+    const uuids: Record<string, string> = {};
     const walk = (nodes: TreeNode[], parentKey: string | null) => {
       nodes.forEach((node) => {
         const key = normalizePath(node.path);
+        if (node.uuid) uuids[key] = node.uuid;
         if (
           parentKey &&
           key !== parentKey &&
@@ -703,9 +712,10 @@ const DirTree = ({
       });
     };
     walk(apiData, null);
+    setPathUuids(uuids);
     const current = useLibraryStore.getState().virtualParents;
     if (JSON.stringify(current) !== JSON.stringify(parents)) setVirtualParents(parents);
-  }, [apiData, setVirtualParents]);
+  }, [apiData, setVirtualParents, setPathUuids]);
 
   // Which nodes survive the current filters. Kept separate from ordering so
   // changing the sort or its direction does not re-run every predicate over
@@ -1808,6 +1818,7 @@ const DirTree = ({
             onToggle={(tagId) => void handleBulkTag(tagId)}
             onCreate={createLibraryTag}
             onRename={renameLibraryTag}
+            onColor={setLibraryTagColor}
             onDelete={deleteLibraryTag}
             onClose={() => setBulkTagAnchor(null)}
           />
@@ -2214,6 +2225,12 @@ const TreeItemComponent = ({
   const createTag = useLibraryStore((s) => s.createTag);
   const renameTag = useLibraryStore((s) => s.renameTag);
   const deleteTag = useLibraryStore((s) => s.deleteTag);
+  const setTagColor = useLibraryStore((s) => s.setTagColor);
+  const tagColor = tagIconColor(libState?.tags, allTags);
+  const tagCount = libState?.tags?.length ?? 0;
+  const rowTags = (libState?.tags ?? [])
+    .map((id) => allTags.find((tag) => tag.id === id))
+    .filter((tag): tag is NonNullable<typeof tag> => Boolean(tag));
   const [tagAnchor, setTagAnchor] = useState<HTMLElement | null>(null);
   const isSampleFolder =
     isFolder &&
@@ -2261,7 +2278,7 @@ const TreeItemComponent = ({
     );
   };
 
-  // One colour per dataset kind, the same in both themes (see the
+  // One color per dataset kind, the same in both themes (see the
   // --qimchi-icon-* tokens): the icon is how a kind is recognised, so it
   // should not change identity when the theme flips.
   const renderDatasetIcon = () => {
@@ -2406,13 +2423,17 @@ const TreeItemComponent = ({
             setTagAnchor((a) => (a ? null : el));
           }}
           className={`qimchi-dark-hover-plain p-1 rounded transition-colors shrink-0 ${
-            (libState?.tags?.length ?? 0) > 0
-              ? "text-indigo-600 hover:bg-indigo-50"
-              : "text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+            tagCount > 1
+              ? "text-gray-600 hover:bg-gray-100 dark:text-gray-300"
+              : tagCount === 1
+                ? "text-indigo-600 hover:bg-indigo-50"
+                : "text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
           }`}
+          style={tagColor ? { color: tagColor } : undefined}
           aria-label="Edit tags"
+          data-tag-count={tagCount}
         >
-          <TagIcon size={14} />
+          {tagCount > 1 ? <TagsIcon size={14} /> : <TagIcon size={14} />}
         </button>
       </Tooltip>
       {tagAnchor && (
@@ -2423,6 +2444,7 @@ const TreeItemComponent = ({
           onToggle={(tagId) => toggleTag(nodeData.path, tagId, isFolder)}
           onCreate={createTag}
           onRename={renameTag}
+          onColor={setTagColor}
           onDelete={deleteTag}
           onClose={() => setTagAnchor(null)}
         />
@@ -2528,6 +2550,20 @@ const TreeItemComponent = ({
             {isSqliteContainerNode && (
               <span className="text-[0.625rem] uppercase tracking-wide text-teal-700 bg-teal-100 border border-teal-200 rounded px-1 py-0.5 shrink-0">
                 RUNS
+              </span>
+            )}
+            {/* Wide layout only, like the date column. */}
+            {rowTags.length > 0 && (
+              <span className="qimchi-row-tags min-w-0 items-center gap-1 overflow-hidden">
+                {rowTags.map((tag) => (
+                  <span
+                    key={tag.id}
+                    className="qimchi-row-tag shrink-0 truncate rounded-full border px-1.5 text-[0.625rem] leading-4"
+                    style={{ "--tag-color": tag.color ?? "#64748b" } as CSSProperties}
+                  >
+                    #{tag.name}
+                  </span>
+                ))}
               </span>
             )}
           </div>

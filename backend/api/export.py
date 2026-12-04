@@ -374,7 +374,7 @@ def _export_plot_images_sync(
     base_width, base_height = (
         (PLOTLY_DEFAULT_WIDTH, PLOTLY_DEFAULT_HEIGHT) if export_pool else (1920, 1080)
     )
-    export_meta = _library_metadata(dataset_path, dataset_uuid)
+    export_meta = _library_metadata(dataset_path)
     custom_tags = export_meta.get("tags", [])
     _add_export_info_footer(
         fig,
@@ -703,11 +703,11 @@ def _resolve_fpath_to_disk(fpath: str) -> str:
 
 
 # NOTE: Worker function must be module-level (picklable) for ProcessPoolExecutor on Windows
-def _library_metadata(dataset_path: Path, dataset_uuid: str) -> Dict[str, Any]:
+def _library_metadata(dataset_path: Path) -> Dict[str, Any]:
     """Return the shared library metadata used by all exports."""
     from .library import library_metadata
 
-    return library_metadata(dataset_path, dataset_uuid)
+    return library_metadata(dataset_path)
 
 
 def _embed_png_metadata(path: str, meta: Dict[str, Any]) -> None:
@@ -746,7 +746,7 @@ def _save_light_dark_pngs(
 
     dataset_path = Path(disk_fpath)
     dataset_uuid = dataset_path.stem
-    export_meta = _library_metadata(dataset_path, dataset_uuid)
+    export_meta = _library_metadata(dataset_path)
     custom_tags = export_meta.get("tags", [])
     extras_dir = dataset_path.parent / dataset_uuid
     extras_dir.mkdir(parents=True, exist_ok=True)
@@ -1146,7 +1146,6 @@ def _send_to_notes(
     relayout_data: Dict | None,
     applied_filters: list[Dict],
     measurement_info: Dict,
-    note_uuid: str | None,
 ) -> Dict:
     now = datetime.now(timezone.utc)
     ts = now.strftime("%Y-%m-%d-%H-%M-%S")
@@ -1171,9 +1170,7 @@ def _send_to_notes(
 
     # Through the DB, not the .md alone: load_notes serves the DB first, so
     # a link appended only to the file never showed up once a note existed.
-    appended = append_measurement_note(
-        dataset_path, fpath, md_line, now, uuid=note_uuid
-    )
+    appended = append_measurement_note(dataset_path, fpath, md_line, now)
     sample_rollup = appended["sample_rollup"] or {}
 
     return {
@@ -1206,9 +1203,8 @@ async def export_and_send_to_notes(request: Request) -> JSONResponse:
         )
 
     # Resolve the note identity before writing images to avoid orphaned files.
-    note_uuid = measurement_info.get("qimchi_db_uuid")
     try:
-        _note_db_identity(fpath, note_uuid if isinstance(note_uuid, str) else None)
+        await asyncio.to_thread(_note_db_identity, fpath)
     except HTTPException as e:
         return JSONResponse(
             status_code=e.status_code, content={"success": False, "message": e.detail}
@@ -1222,7 +1218,6 @@ async def export_and_send_to_notes(request: Request) -> JSONResponse:
             relayout_data,
             applied_filters,
             measurement_info,
-            note_uuid if isinstance(note_uuid, str) else None,
         )
         return JSONResponse(status_code=200, content=content)
     except Exception as e:

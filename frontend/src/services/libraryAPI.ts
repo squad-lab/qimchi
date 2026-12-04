@@ -11,6 +11,7 @@ export interface LibraryState {
   hearted: boolean;
   trashed: boolean;
   unhearted_paths?: string[];
+  unhearted_uuids?: string[];
 }
 
 export interface MeasurementStateOut {
@@ -24,6 +25,8 @@ export interface MeasurementStateOut {
 export interface Tag {
   id: number;
   name: string;
+  /** "#rrggbb", or null for the default color. */
+  color?: string | null;
   /** Measurements currently carrying the tag; drives the delete confirmation. */
   count?: number;
 }
@@ -97,6 +100,12 @@ export async function renameTag(id: number, name: string): Promise<Tag> {
   const { data } = await axios.patch<Tag>(`${API_BASE_URL}/library/tags/${id}`, {
     name,
   });
+  return data;
+}
+
+/** Set a tag color, or pass null to clear it. */
+export async function setTagColor(id: number, color: string | null): Promise<Tag> {
+  const { data } = await axios.patch<Tag>(`${API_BASE_URL}/library/tags/${id}`, { color });
   return data;
 }
 

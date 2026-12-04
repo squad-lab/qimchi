@@ -310,7 +310,7 @@ select:not([multiple]) {
   -webkit-text-fill-color: #fff !important;
 }
 
-/* Dark mode: Atom One Dark neutrals and semantic colours. */
+/* Dark mode: Atom One Dark neutrals and semantic colors. */
 
 :root {
   color-scheme: light;
@@ -383,7 +383,7 @@ select:not([multiple]) {
   --qimchi-modebar-bg: rgba(40, 44, 52, 0.85);
 }
 
-/* Dataset-type icon colours shared by both themes. */
+/* Dataset-type icon colors shared by both themes. */
 :root {
   --qimchi-icon-zarr: #cd9900;
   --qimchi-icon-netcdf: #3b9ae1;
@@ -415,7 +415,7 @@ select:not([multiple]) {
   color: var(--qimchi-tree-shortened-marker-fg);
 }
 
-/* A trashed row loses its colour and its weight, and keeps only the
+/* A trashed row loses its color and its weight, and keeps only the
    strike-through as the signal. */
 .qimchi-trashed,
 .qimchi-trashed .qimchi-tree-dataset,
@@ -444,6 +444,31 @@ select:not([multiple]) {
   display: flex;
 }
 
+.qimchi-color-well::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+.qimchi-color-well::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
+}
+
+.qimchi-row-tags {
+  display: none;
+}
+
+.qimchi-dirtree-wide .qimchi-row-tags {
+  display: flex;
+}
+
+.qimchi-row-tag {
+  max-width: 10rem;
+  color: var(--tag-color);
+  border-color: color-mix(in srgb, var(--tag-color) 35%, transparent);
+  background-color: color-mix(in srgb, var(--tag-color) 8%, transparent);
+  opacity: 0.85;
+}
+
 /* Full-window Explorer: rule the rows so the eye can track from the name
    across to the date and actions. */
 .qimchi-dirtree-wide [data-level] {
@@ -456,7 +481,7 @@ select:not([multiple]) {
   justify-content: flex-end;
 }
 
-/* Explicit Windows Chromium colours for select controls and their popups. */
+/* Explicit Windows Chromium colors for select controls and their popups. */
 .qimchi-help-hit {
   animation: qimchi-help-hit 1.6s ease-out;
   border-radius: 0.25rem;
@@ -1000,7 +1025,7 @@ select:not([multiple]) {
   background-color: #2b3f57;
 }
 
-/* Dark toggle colours need selectors stronger than the :where() variant. */
+/* Dark toggle colors need selectors stronger than the :where() variant. */
 .dark .qimchi-toggle {
   background-color: #21252b;
   border: 1px solid #4b5263;

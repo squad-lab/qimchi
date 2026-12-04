@@ -19,7 +19,7 @@ from typing import Dict, Optional
 import xarray as xr
 from fastapi import APIRouter, HTTPException
 
-from . import background, live_measurements
+from . import background, identity_index, live_measurements
 
 # Local tool execs
 from .config import FD_EXEC, MAX_DEPTH  #  DU_EXEC, XARGS_EXEC | Windows compat
@@ -44,6 +44,7 @@ from .logger import logger
 
 # Local imports
 from .models import PathData, PinnedParametersRequest
+from .shared.identity import qcodes_database_uuid
 from .units import format_quantity
 
 router = APIRouter()
@@ -180,6 +181,8 @@ def _read_scan_cache(paths: list[str], root: str | None = None) -> Dict[str, tup
             DatasetScanCache.size_bytes,
             DatasetScanCache.last_modified,
             DatasetScanCache.datatree_nodes,
+            DatasetScanCache.file_key,
+            DatasetScanCache.key_fingerprint,
         )
         found: Dict[str, tuple] = {}
         with session_scope() as session:
@@ -477,16 +480,12 @@ def _build_directory_tree_zarr(path: str, max_depth: int = None) -> Dict:
         except Exception:
             continue
 
-    # Zarr, NetCDF and HDF5 containers are the entries that cost more than the
-    # stat we already have: a zarr store's size and mtime, and whether any of
-    # them is a DataTree, which means reading its metadata.
-    container_paths = [
-        str(item)
-        for item, st in dataset_items
-        if stat_module.S_ISDIR(st.st_mode)
-        or item.suffix.lower() in _DATATREE_FILE_FORMATS
-    ]
-    scan_cache = _read_scan_cache(container_paths, str(path))
+    # Container size, modification time, and DataTree metadata require more
+    # work than the stat already collected. Every dataset also needs an
+    # identity key.
+    scan_cache = _read_scan_cache([str(item) for item, _st in dataset_items], str(path))
+    key_entries: list[identity_index.KeyEntry] = []
+    identified: list[tuple[Dict, str, Optional[str]]] = []
     cache_writes: list[tuple] = []
     unprobed: list[tuple] = []
     probes_left = DATATREE_PROBE_MINIMUM
@@ -500,6 +499,16 @@ def _build_directory_tree_zarr(path: str, max_depth: int = None) -> Dict:
             cached = scan_cache.get(item_str)
             fresh = cached if cached is not None and cached[0] == fingerprint else None
             needs_write = False
+            key_entries.append(
+                (
+                    item_str,
+                    fingerprint,
+                    st.st_size,
+                    st.st_mtime,
+                    cached[4] if cached else None,
+                    cached[5] if cached else None,
+                )
+            )
 
             if stat_module.S_ISDIR(st.st_mode):
                 fmt = "zarr"
@@ -547,9 +556,14 @@ def _build_directory_tree_zarr(path: str, max_depth: int = None) -> Dict:
 
             group = sole_data_group(datatree_nodes)
             if datatree_nodes and group is None:
-                nodes[item_str] = _datatree_folder_node(
+                folder = _datatree_folder_node(
                     item, fmt, datatree_nodes, _iso_from_mtime(st.st_mtime)
                 )
+                identified.extend(
+                    (leaf, item_str, leaf["metadata"]["dt_path"])
+                    for leaf in _datatree_leaves(folder)
+                )
+                nodes[item_str] = folder
                 continue
 
             # Show a file with one group as a measurement named after the file.
@@ -567,11 +581,13 @@ def _build_directory_tree_zarr(path: str, max_depth: int = None) -> Dict:
             if group is not None:
                 dataset_node["metadata"] = {"dt_path": group}
             nodes[item_str] = dataset_node
+            identified.append((dataset_node, item_str, group))
         except Exception:
             continue
 
     _write_scan_cache(cache_writes)
     _probe_datatrees_in_background(unprobed)
+    _identify_nodes(key_entries, identified)
 
     # Use per-parent sets to build relationships in O(N).
     seen_child_paths: Dict[str, set] = {}
@@ -791,6 +807,7 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
     runs = list_qcodes_runs(db_path)
     timestamp = _get_file_timestamp(db_path)
     db_last_modified = db_path.stat().st_mtime
+    first_guid = min(runs, key=lambda run: run["run_id"]).get("guid") if runs else None
 
     grouped_runs: dict[str, list[dict[str, object]]] = {}
     for run in runs:
@@ -815,6 +832,8 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
                 "run_timestamp": run.get("run_timestamp"),
             },
         }
+        if run.get("guid"):
+            child["uuid"] = run["guid"]
         grouped_runs.setdefault(day_key, []).append(child)
 
     children: list[Dict[str, object]] = []
@@ -825,19 +844,20 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
             reverse=True,
         )
         day_folder_path = f"{db_path}#date={day_key}"
-        children.append(
-            {
-                "id": _sqlite_node_id("folder-sqlite-date", day_folder_path),
-                "name": day_key,
-                "path": day_folder_path,
-                "type": "folder",
-                "timestamp": max(str(run["timestamp"]) for run in day_runs),
-                "tags": ["qcodes", "qcodes-date", "sqlite"],
-                "children": day_runs,
-            }
-        )
+        day_node = {
+            "id": _sqlite_node_id("folder-sqlite-date", day_folder_path),
+            "name": day_key,
+            "path": day_folder_path,
+            "type": "folder",
+            "timestamp": max(str(run["timestamp"]) for run in day_runs),
+            "tags": ["qcodes", "qcodes-date", "sqlite"],
+            "children": day_runs,
+        }
+        if first_guid:
+            day_node["uuid"] = qcodes_database_uuid(first_guid, day_key)
+        children.append(day_node)
 
-    return {
+    database_node = {
         "id": _sqlite_node_id("folder-sqlite", str(db_path)),
         "name": db_path.name,
         "path": str(db_path),
@@ -846,6 +866,9 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
         "children": children,
         "tags": ["qcodes", "sqlite"],
     }
+    if first_guid:
+        database_node["uuid"] = qcodes_database_uuid(first_guid)
+    return database_node
 
 
 _DATATREE_FILE_FORMATS = {".nc": "netcdf", ".h5": "hdf5", ".hdf5": "hdf5"}
@@ -900,6 +923,70 @@ def _probe_datatree_nodes(store_path: Path, fmt: str) -> Optional[list]:
         logger.debug(f"_probe_datatree_nodes | could not list {store_path}: {exc}")
         return None
     return nodes if any(str(n.get("path") or "/") != "/" for n in nodes) else []
+
+
+# Maximum time a scan spends reading identity keys. Remaining files are
+# processed in the background, like DataTree checks.
+IDENTITY_SCAN_BUDGET = 0.25
+IDENTITY_SCAN_MINIMUM = 8
+_identity_job: Optional[Future] = None
+
+
+def _read_keys_in_background(entries: list) -> None:
+    """Read deferred identity keys in a single background job."""
+    global _identity_job
+    if not entries or (_identity_job is not None and not _identity_job.done()):
+        return
+
+    def read() -> None:
+        try:
+            for start in range(0, len(entries), 200):
+                if background.is_shut_down():
+                    break
+                identity_index.refresh_keys(entries[start : start + 200])
+        except Exception:
+            logger.exception("Reading measurement keys failed")
+
+    _identity_job = background.submit(read)
+
+
+def _identify_nodes(key_entries: list, identified: list) -> None:
+    """Attach measurement UUIDs to identified dataset nodes."""
+    if not key_entries:
+        return
+    try:
+        keys, pending = identity_index.refresh_keys(
+            key_entries,
+            deadline=time.monotonic() + IDENTITY_SCAN_BUDGET,
+            minimum=IDENTITY_SCAN_MINIMUM,
+        )
+        _read_keys_in_background(pending)
+        wanted = {
+            id(node): identity_index.dataset_key(keys[path], group)
+            for node, path, group in identified
+            if keys.get(path)
+        }
+        found = identity_index.lookup(wanted.values())
+        for node, path, _group in identified:
+            key = wanted.get(id(node))
+            uuid = identity_index.qcodes_database_identity(key) or (
+                found.get(key, (None,))[0] if key else None
+            )
+            if uuid:
+                node["uuid"] = uuid
+    except Exception as exc:
+        logger.debug(f"_identify_nodes | measurements left unidentified: {exc}")
+
+
+def _datatree_leaves(node: Dict) -> list[Dict]:
+    """Return measurement nodes from a DataTree container's virtual tree."""
+    leaves = []
+    for child in node.get("children") or []:
+        if child.get("type") == "file":
+            leaves.append(child)
+        else:
+            leaves.extend(_datatree_leaves(child))
+    return leaves
 
 
 def _datatree_folder_node(
@@ -1220,7 +1307,6 @@ NON_QANARY_ATTR_KEYS: list = [
     "ds_name",
     "run_timestamp",
     "completed_timestamp",
-    "qimchi_db_uuid",
     # Quantify
     "tuid",
     "name",

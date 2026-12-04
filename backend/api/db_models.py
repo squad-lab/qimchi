@@ -136,6 +136,8 @@ class Tag(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", index=True)
     name: str
+    # "#rrggbb", or None for the default color.
+    color: str | None = None
 
 
 class MeasurementTag(SQLModel, table=True):
@@ -194,4 +196,25 @@ class DatasetScanCache(SQLModel, table=True):
     size_bytes: int = 0
     last_modified: float = 0.0
     datatree_nodes: str | None = None
+    # The file key (``file:<hash>``), or ``live:<id>`` for a live measurement,
+    # plus the fingerprint used to read the key.
+    file_key: str | None = None
+    key_fingerprint: str | None = None
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class MeasurementKey(SQLModel, table=True):
+    """
+    Map a file key or live measurement ID to a measurement.
+
+    ``key`` is ``file:<hash>`` for a whole file, ``file:<hash>#/group`` for a
+    group within it, or ``live:<measurement id>``. Identity follows file
+    contents rather than paths.
+    """
+
+    __tablename__ = "measurement_keys"
+
+    key: str = Field(primary_key=True)
+    uuid: str = Field(index=True)
+    origin: str
     updated_at: datetime = Field(default_factory=_utcnow)

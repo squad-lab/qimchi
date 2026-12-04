@@ -1,8 +1,7 @@
-// Zustand store for the Qimchi library: per-measurement heart/trash/tag state
-// and the DirTree filter toggles. State is keyed by normalized dataset path (the
-// backend returns abs_path alongside the uuid). The backend resolves a uuid for
-// every readable dataset (Qanary id, QCoDeS guid, or a content signature); a
-// dataset it cannot identify comes back without one and its actions are no-ops.
+// Library state is stored by measurement UUID. Explorer nodes map current
+// paths to UUIDs, while unidentified paths fall back to the last known path.
+// `statesByPath` provides a derived path-based view for existing components.
+// Actions are disabled for datasets the backend cannot identify.
 import { create } from "zustand";
 
 import {
@@ -14,6 +13,7 @@ import {
   getTags,
   registerMeasurement,
   setHeart,
+  setTagColor as apiSetTagColor,
   setTrash,
   tagMeasurement,
   type LibraryState,
@@ -29,6 +29,27 @@ interface PathState {
   trashed: boolean;
   tags: number[];
 }
+
+type StatesByUuid = Record<string, PathState>;
+type UuidByPath = Record<string, string>;
+
+/** Derive path-based state while preserving unchanged state objects. */
+const deriveStatesByPath = (
+  statesByUuid: StatesByUuid,
+  uuidByPath: UuidByPath,
+  lastSeenPath: UuidByPath,
+): Record<string, PathState> => {
+  const byPath: Record<string, PathState> = {};
+  for (const [uuid, path] of Object.entries(lastSeenPath)) {
+    const state = statesByUuid[uuid];
+    if (state && !(path in uuidByPath)) byPath[path] = state;
+  }
+  for (const [path, uuid] of Object.entries(uuidByPath)) {
+    const state = statesByUuid[uuid];
+    if (state) byPath[path] = state;
+  }
+  return byPath;
+};
 
 /** Implicit parent folders keyed by normalized path. */
 export type VirtualParents = Record<string, string>;
@@ -86,23 +107,25 @@ export const isPathTrashed = (
   return effectiveState(statesByPath, path, virtualParents).trashed;
 };
 
-const withClearedHearts = (
-  statesByPath: Record<string, PathState>,
-  paths: string[],
-): Record<string, PathState> => {
-  if (paths.length === 0) return statesByPath;
-  const updated = { ...statesByPath };
-  for (const path of paths) {
-    const key = normalizePath(path);
-    const state = updated[key];
-    if (state?.hearted) updated[key] = { ...state, hearted: false };
+const withClearedHearts = (statesByUuid: StatesByUuid, uuids: string[]): StatesByUuid => {
+  if (uuids.length === 0) return statesByUuid;
+  const updated = { ...statesByUuid };
+  for (const uuid of uuids) {
+    const state = updated[uuid];
+    if (state?.hearted) updated[uuid] = { ...state, hearted: false };
   }
   return updated;
 };
 
 interface LibraryStore {
-  // normalized path -> state (measurements that are hearted/trashed/tagged OR
-  // registered this session)
+  // uuid -> state (measurements that are hearted/trashed/tagged OR registered
+  // this session)
+  statesByUuid: StatesByUuid;
+  // normalized path -> uuid, from the Explorer and from registering
+  uuidByPath: UuidByPath;
+  // uuid -> normalized path the backend last saw the measurement at
+  lastSeenPath: UuidByPath;
+  // normalized path -> state, derived from the three above
   statesByPath: Record<string, PathState>;
   virtualParents: VirtualParents;
   tags: Tag[]; // all of the user's tags
@@ -117,6 +140,10 @@ interface LibraryStore {
 
   checkDbStatus: () => Promise<void>;
   fetchStates: () => Promise<void>;
+  /** Record the measurement UUID reported for each Explorer path. */
+  setPathUuids: (uuids: Record<string, string>) => void;
+  /** @internal Update UUID state and rebuild the path-based view. */
+  _setStates: (update: (states: StatesByUuid) => StatesByUuid) => void;
   /** `folder` marks a folder rather than a measurement; the backend keys it by path. */
   register: (
     path: string,
@@ -129,6 +156,8 @@ interface LibraryStore {
   deleteTag: (id: number) => Promise<void>;
   /** Rename a tag; returns the error message when the name is taken. */
   renameTag: (id: number, name: string) => Promise<string | undefined>;
+  /** Set a tag color, or pass null to clear it. */
+  setTagColor: (id: number, color: string | null) => Promise<void>;
   toggleTag: (path: string, tagId: number, folder?: boolean) => Promise<void>;
 
   // Bulk actions over a DirTree multi-selection (set, not toggle). `folderPaths`
@@ -157,6 +186,9 @@ interface LibraryStore {
 }
 
 export const useLibraryStore = create<LibraryStore>((set, get) => ({
+  statesByUuid: {},
+  uuidByPath: {},
+  lastSeenPath: {},
   statesByPath: {},
   virtualParents: {},
   tags: [],
@@ -181,20 +213,23 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     if (!get().dbAvailable) return;
     try {
       const [rows, tags] = await Promise.all([getLibraryStates(), getTags()]);
-      const byPath: Record<string, PathState> = {};
+      const statesByUuid: StatesByUuid = {};
+      const lastSeenPath: UuidByPath = {};
       for (const row of rows) {
-        if (!row.abs_path) continue;
-        byPath[normalizePath(row.abs_path)] = {
+        statesByUuid[row.uuid] = {
           uuid: row.uuid,
           hearted: row.hearted,
           trashed: row.trashed,
           tags: row.tags ?? [],
         };
+        if (row.abs_path) lastSeenPath[row.uuid] = normalizePath(row.abs_path);
       }
       // Drop selected filters that reference deleted tags.
       const validIds = new Set(tags.map((t) => t.id));
       set((s) => ({
-        statesByPath: byPath,
+        statesByUuid,
+        lastSeenPath,
+        statesByPath: deriveStatesByPath(statesByUuid, s.uuidByPath, lastSeenPath),
         tags,
         selectedTagIds: s.selectedTagIds.filter((id) => validIds.has(id)),
       }));
@@ -203,22 +238,51 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
   },
 
+  setPathUuids: (uuids) =>
+    set((s) => {
+      const entries = Object.entries(uuids).map(
+        ([path, uuid]) => [normalizePath(path), uuid] as const,
+      );
+      if (entries.every(([path, uuid]) => s.uuidByPath[path] === uuid)) return s;
+      const uuidByPath = { ...s.uuidByPath, ...Object.fromEntries(entries) };
+      return {
+        uuidByPath,
+        statesByPath: deriveStatesByPath(s.statesByUuid, uuidByPath, s.lastSeenPath),
+      };
+    }),
+
+  _setStates: (update) =>
+    set((s) => {
+      const statesByUuid = update(s.statesByUuid);
+      return {
+        statesByUuid,
+        statesByPath: deriveStatesByPath(statesByUuid, s.uuidByPath, s.lastSeenPath),
+      };
+    }),
+
   register: async (path, attrs, folder = false) => {
     if (!get().dbAvailable) return { uuid: null, hearted: false, trashed: false };
     const state = await registerMeasurement(path, attrs, folder);
     if (state.uuid) {
+      const uuid = state.uuid;
       const key = normalizePath(path);
-      set((s) => ({
-        statesByPath: {
-          ...s.statesByPath,
-          [key]: {
-            uuid: state.uuid as string,
+      set((s) => {
+        const statesByUuid = {
+          ...s.statesByUuid,
+          [uuid]: {
+            uuid,
             hearted: state.hearted,
             trashed: state.trashed,
-            tags: s.statesByPath[key]?.tags ?? [],
+            tags: s.statesByUuid[uuid]?.tags ?? [],
           },
-        },
-      }));
+        };
+        const uuidByPath = { ...s.uuidByPath, [key]: uuid };
+        return {
+          statesByUuid,
+          uuidByPath,
+          statesByPath: deriveStatesByPath(statesByUuid, uuidByPath, s.lastSeenPath),
+        };
+      });
     }
     return state;
   },
@@ -232,20 +296,19 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       current = get().statesByPath[key];
     }
     if (!current) return;
+    const { uuid } = current;
     const next = !current.hearted;
-    set((s) => ({
-      statesByPath: { ...s.statesByPath, [key]: { ...current!, hearted: next } },
-    }));
+    const setHearted = (hearted: boolean) =>
+      get()._setStates((states) => ({
+        ...states,
+        [uuid]: { ...(states[uuid] ?? current!), hearted },
+      }));
+    setHearted(next);
     try {
-      await setHeart(current.uuid, next);
+      await setHeart(uuid, next);
     } catch (error) {
       console.error("Failed to set heart:", error);
-      set((s) => ({
-        statesByPath: {
-          ...s.statesByPath,
-          [key]: { ...current!, hearted: !next },
-        },
-      }));
+      setHearted(!next);
     }
   },
 
@@ -258,37 +321,31 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       current = get().statesByPath[key];
     }
     if (!current) return;
+    const { uuid } = current;
     const next = !current.trashed;
     const optimisticHearted = next ? false : current.hearted;
-    set((s) => ({
-      statesByPath: {
-        ...s.statesByPath,
-        [key]: { ...current!, hearted: optimisticHearted, trashed: next },
-      },
+    get()._setStates((states) => ({
+      ...states,
+      [uuid]: { ...current!, hearted: optimisticHearted, trashed: next },
     }));
     try {
-      const saved = await setTrash(current.uuid, next);
-      set((s) => ({
-        statesByPath: withClearedHearts(
+      const saved = await setTrash(uuid, next);
+      get()._setStates((states) =>
+        withClearedHearts(
           {
-            ...s.statesByPath,
-            [key]: {
-              ...current!,
+            ...states,
+            [uuid]: {
+              ...(states[uuid] ?? current!),
               hearted: saved?.hearted ?? optimisticHearted,
               trashed: saved?.trashed ?? next,
             },
           },
-          saved?.unhearted_paths ?? [],
+          saved?.unhearted_uuids ?? [],
         ),
-      }));
+      );
     } catch (error) {
       console.error("Failed to set trash:", error);
-      set((s) => ({
-        statesByPath: {
-          ...s.statesByPath,
-          [key]: current!,
-        },
-      }));
+      get()._setStates((states) => ({ ...states, [uuid]: current! }));
     }
   },
 
@@ -328,6 +385,17 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
   },
 
+  setTagColor: async (id, color) => {
+    const previous = get().tags;
+    set((s) => ({ tags: s.tags.map((t) => (t.id === id ? { ...t, color } : t)) }));
+    try {
+      await apiSetTagColor(id, color);
+    } catch (error) {
+      console.error("Failed to set tag color:", error);
+      set({ tags: previous });
+    }
+  },
+
   deleteTag: async (id) => {
     try {
       await apiDeleteTag(id);
@@ -335,17 +403,19 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       console.error("Failed to delete tag:", error);
       return;
     }
-    set((s) => {
-      const statesByPath: Record<string, PathState> = {};
-      for (const [k, v] of Object.entries(s.statesByPath)) {
-        statesByPath[k] = { ...v, tags: v.tags.filter((t) => t !== id) };
+    get()._setStates((states) => {
+      const updated: StatesByUuid = {};
+      for (const [uuid, state] of Object.entries(states)) {
+        updated[uuid] = state.tags.includes(id)
+          ? { ...state, tags: state.tags.filter((t) => t !== id) }
+          : state;
       }
-      return {
-        tags: s.tags.filter((t) => t.id !== id),
-        selectedTagIds: s.selectedTagIds.filter((t) => t !== id),
-        statesByPath,
-      };
+      return updated;
     });
+    set((s) => ({
+      tags: s.tags.filter((t) => t.id !== id),
+      selectedTagIds: s.selectedTagIds.filter((t) => t !== id),
+    }));
   },
 
   toggleTag: async (path, tagId, folder = false) => {
@@ -357,11 +427,13 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       current = get().statesByPath[key];
     }
     if (!current) return;
+    const { uuid } = current;
     const add = !current.tags.includes(tagId);
     try {
-      const tags = await tagMeasurement(current.uuid, tagId, add);
-      set((s) => ({
-        statesByPath: { ...s.statesByPath, [key]: { ...current!, tags } },
+      const tags = await tagMeasurement(uuid, tagId, add);
+      get()._setStates((states) => ({
+        ...states,
+        [uuid]: { ...(states[uuid] ?? current!), tags },
       }));
     } catch (error) {
       console.error("Failed to toggle tag:", error);
@@ -389,10 +461,8 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       paths,
       async (uuid) => {
         const saved = await setTrash(uuid, trashed);
-        if (saved?.unhearted_paths?.length) {
-          set((s) => ({
-            statesByPath: withClearedHearts(s.statesByPath, saved.unhearted_paths ?? []),
-          }));
+        if (saved?.unhearted_uuids?.length) {
+          get()._setStates((states) => withClearedHearts(states, saved.unhearted_uuids ?? []));
         }
         return (st) => ({
           ...st,
@@ -433,15 +503,12 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
         current = get().statesByPath[key];
       }
       if (!current) continue;
+      const { uuid } = current;
       try {
-        const patch = await action(current.uuid);
-        set((s) => {
-          const existing = s.statesByPath[key];
-          if (!existing) return s;
-          return {
-            statesByPath: { ...s.statesByPath, [key]: patch(existing) },
-          };
-        });
+        const patch = await action(uuid);
+        get()._setStates((states) =>
+          states[uuid] ? { ...states, [uuid]: patch(states[uuid]) } : states,
+        );
       } catch (error) {
         console.error("Bulk action failed for:", path, error);
       }

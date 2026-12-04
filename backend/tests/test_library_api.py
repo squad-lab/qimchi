@@ -54,8 +54,8 @@ def test_source_format_detection(path, expected):
 
 
 @pytest.mark.asyncio
-async def test_loading_qcodes_attrs_attaches_a_shared_database_uid(tmp_path):
-    from api.db_models import Measurement, Note, _utcnow
+async def test_qcodes_run_is_registered_under_its_guid(tmp_path):
+    from api.db_models import Measurement
     from api.shared import db as db_mod
 
     db_path = tmp_path / "runs.db"
@@ -65,45 +65,13 @@ async def test_loading_qcodes_attrs_attaches_a_shared_database_uid(tmp_path):
     attrs = {"guid": "qcodes-guid", "run_id": 4, "independents": [], "dependents": []}
 
     await library.store_cached_attrs(ref, attrs, dataset)
-    database_uuid = attrs["qimchi_db_uuid"]
 
+    assert "qimchi_db_uuid" not in attrs
     with Session(db_mod.get_engine()) as session:
         run_measurement = session.get(Measurement, "qcodes-guid")
         assert run_measurement is not None
         assert run_measurement.abs_path == ref
-        database = session.get(Measurement, database_uuid)
-        assert database is not None
-        assert database.abs_path == str(db_path)
-        assert database.uuid_origin == "qimchi-qcodes-db"
-        session.add(
-            Note(
-                uuid="qcodes-guid",
-                user_id=1,
-                run_id=4,
-                body="legacy run note",
-                updated_at=_utcnow(),
-            )
-        )
-        session.commit()
-
-    second_attrs = {
-        "guid": "another-qcodes-guid",
-        "run_id": 5,
-        "independents": [],
-        "dependents": [],
-    }
-    await library.store_cached_attrs(
-        f"{db_path}#run_id=5",
-        second_attrs,
-        xr.Dataset(attrs={"guid": "another-qcodes-guid", "run_id": 5}),
-    )
-
-    assert second_attrs["qimchi_db_uuid"] == database_uuid
-    with Session(db_mod.get_engine()) as session:
-        assert session.get(Note, ("qcodes-guid", 1, 4)) is None
-        migrated = session.get(Note, (database_uuid, 1, 4))
-        assert migrated is not None
-        assert migrated.body == "legacy run note"
+        assert run_measurement.uuid_origin == "qcodes"
 
 
 @pytest.mark.asyncio
@@ -227,11 +195,11 @@ async def test_trashing_a_folder_unhearts_registered_descendants_in_one_call(tmp
     folder = tmp_path / "cooldown"
     folder.mkdir()
     child = folder / "run.nc"
-    child.write_bytes(b"data")
+    child.write_bytes(b"child data")
     similarly_named = tmp_path / "cooldown-old"
     similarly_named.mkdir()
     sibling = similarly_named / "other.nc"
-    sibling.write_bytes(b"data")
+    sibling.write_bytes(b"sibling data")
 
     registered_folder = await library.register(
         library.RegisterRequest(path=str(folder), folder=True)

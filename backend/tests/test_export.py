@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 from starlette.responses import FileResponse
 
-from api import db_models, export, notes
+from api import db_models, export, identity_index, notes
 from api.shared import db
 
 
@@ -122,7 +122,8 @@ def test_library_metadata_accepts_scalar_tag_query_results(tmp_path, monkeypatch
 
     monkeypatch.setattr(db, "session_scope", fake_session_scope)
 
-    meta = export._library_metadata(dataset, dataset.stem)
+    monkeypatch.setattr(identity_index, "resolve", lambda *_a, **_k: ("run", "qanary"))
+    meta = export._library_metadata(dataset)
 
     assert meta["measurement_uuid"] == "run"
     assert meta["tags"] == ["low-range2", "reviewed"]
@@ -211,8 +212,8 @@ def test_export_plot_images_sync_writes_variants_and_archive(tmp_path, monkeypat
     monkeypatch.setattr(
         export,
         "_library_metadata",
-        lambda path, uuid: {
-            "dataset_uuid": uuid,
+        lambda path: {
+            "dataset_uuid": Path(path).stem,
             "dataset_path": str(path),
             "hearted": True,
             "trashed": True,
@@ -259,7 +260,7 @@ def test_export_writes_only_the_chosen_formats_variants_and_scale(
         Image.new("RGB", (2, 2), "white").save(path)
 
     monkeypatch.setattr(export, "write_plotly_image", fake_write)
-    monkeypatch.setattr(export, "_library_metadata", lambda path, uuid: {"tags": []})
+    monkeypatch.setattr(export, "_library_metadata", lambda path: {"tags": []})
     plot = {"data": [{"type": "scatter", "x": [0], "y": [0]}], "layout": {}}
     options = export.ExportSettings(formats=["png"], variants=["dark"], scale=2)
 
@@ -348,7 +349,7 @@ def test_save_light_dark_pngs_supports_one_or_both_variants(tmp_path, monkeypatc
     monkeypatch.setattr(
         export,
         "_library_metadata",
-        lambda _path, _uuid: {"tags": ["notes-tag"]},
+        lambda _path: {"tags": ["notes-tag"]},
     )
     monkeypatch.setattr(export, "write_plotly_image", fake_write)
     plot = {"data": [{"x": [0, 1], "y": [1, 2]}], "layout": {}}
@@ -375,7 +376,7 @@ def test_save_light_dark_pngs_writes_beside_the_dataset(tmp_path, monkeypatch):
     dataset = tmp_path / "run.zarr"
 
     monkeypatch.setattr(export, "_resolve_fpath_to_disk", lambda _path: str(dataset))
-    monkeypatch.setattr(export, "_library_metadata", lambda _path, _uuid: {"tags": []})
+    monkeypatch.setattr(export, "_library_metadata", lambda _path: {"tags": []})
     monkeypatch.setattr(
         export,
         "write_plotly_image",
@@ -397,7 +398,7 @@ def test_save_light_dark_pngs_stamps_a_timestamp_when_none_is_given(
 ):
     dataset = tmp_path / "run.zarr"
     monkeypatch.setattr(export, "_resolve_fpath_to_disk", lambda _path: str(dataset))
-    monkeypatch.setattr(export, "_library_metadata", lambda _path, _uuid: {"tags": []})
+    monkeypatch.setattr(export, "_library_metadata", lambda _path: {"tags": []})
     monkeypatch.setattr(
         export,
         "write_plotly_image",
@@ -556,24 +557,6 @@ def notes_db(tmp_path, monkeypatch):
     db._engine = None
 
 
-@pytest.mark.asyncio
-async def test_send_to_notes_rejects_a_qcodes_run_without_its_uuid(
-    tmp_path, monkeypatch
-):
-    """Refused before rendering, so no orphaned PNGs are written."""
-    rendered = []
-    monkeypatch.setattr(
-        export, "_save_light_dark_pngs", lambda *a, **k: rendered.append(1)
-    )
-
-    response = await export.export_and_send_to_notes(
-        FakeRequest({"plot_json": {"data": [{}]}, "fpath": "/data/runs.db#run_id=3"})
-    )
-
-    assert response.status_code == 400
-    assert rendered == []
-
-
 @pytest.mark.usefixtures("notes_db")
 @pytest.mark.asyncio
 async def test_send_to_notes_appends_image_and_lists_exports(tmp_path, monkeypatch):
@@ -650,7 +633,7 @@ def test_batch_export_zips_each_plot_with_its_own_view_and_filters(
         Image.new("RGB", (2, 2), "white").save(path)
 
     monkeypatch.setattr(export, "write_plotly_image", fake_write)
-    monkeypatch.setattr(export, "_library_metadata", lambda path, uuid: {"tags": []})
+    monkeypatch.setattr(export, "_library_metadata", lambda path: {"tags": []})
     monkeypatch.setattr(export, "_resolve_fpath_to_disk", lambda fpath: fpath)
     plot = {"data": [{"type": "scatter", "x": [0, 1], "y": [0, 1]}], "layout": {}}
     plots = [
@@ -693,7 +676,7 @@ def test_batch_export_lists_a_failed_plot_and_keeps_the_rest(tmp_path, monkeypat
         return fpath
 
     monkeypatch.setattr(export, "write_plotly_image", fake_write)
-    monkeypatch.setattr(export, "_library_metadata", lambda path, uuid: {"tags": []})
+    monkeypatch.setattr(export, "_library_metadata", lambda path: {"tags": []})
     monkeypatch.setattr(export, "_resolve_fpath_to_disk", resolve)
     plot = {"data": [{"type": "scatter", "x": [0], "y": [0]}], "layout": {}}
     options = export.ExportSettings(formats=["png"], variants=["light"])

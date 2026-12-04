@@ -4,10 +4,10 @@ Library endpoints for measurement state such as hearts, trash, and tags.
 Measurements are registered when they are opened, and their library state is
 stored in the Qimchi database so the directory tree can filter against it.
 
-Measurements are keyed by the UUID resolved in ``shared/identity.py``. The
-resolver prefers the Qanary ``Measurement ID``, then a QCoDeS run ``guid``,
-and finally a content-signature-based UUID5. ``measurements.uuid_origin``
-records which source produced the UUID.
+Measurements are keyed by the UUID that ``identity_index.py`` finds for them:
+the Qanary ``Measurement ID``, a QCoDeS run ``guid``, or one Qimchi remembers
+for the file's key. ``measurements.uuid_origin`` records which source produced
+the UUID, and ``measurements.abs_path`` only where it was last seen.
 
 Datasets that cannot be identified because they are unreadable are not stored.
 In those cases the API returns ``uuid=None``, and state-changing operations are
@@ -20,30 +20,31 @@ following the convention used elsewhere in the repository.
 
 import asyncio
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, update
 from sqlmodel import Session, select
 
+from . import identity_index
 from .db_models import (
     LOCAL_USER_ID,
     FilterPreset,
     Measurement,
     MeasurementState,
     MeasurementTag,
-    Note,
     PlotSetup,
     Tag,
     _utcnow,
 )
 from .logger import logger
+from .shared import file_keys
 from .shared.db import require_db, session_scope
-from .shared.identity import folder_uuid, resolve_from_attrs, resolve_identity
+from .shared.identity import folder_uuid, qcodes_database_uuid
 
 # Report database startup failures as 503 responses.
 router = APIRouter(prefix="/library", dependencies=[Depends(require_db)])
@@ -78,6 +79,7 @@ class StateOut(BaseModel):
     hearted: bool = False
     trashed: bool = False
     unhearted_paths: list[str] = Field(default_factory=list)
+    unhearted_uuids: list[str] = Field(default_factory=list)
 
 
 class HeartRequest(BaseModel):
@@ -101,6 +103,8 @@ class MeasurementStateOut(BaseModel):
 class TagOut(BaseModel):
     id: int
     name: str
+    # "#rrggbb", or None for the default color.
+    color: str | None = None
     # Measurements currently carrying this tag. The delete confirmation needs
     # it, and it comes free from the query that lists the tags.
     count: int = 0
@@ -111,7 +115,10 @@ class CreateTagRequest(BaseModel):
 
 
 class RenameTagRequest(BaseModel):
-    name: str
+    """Update a tag's name, color, or both; ``color: null`` clears the color."""
+
+    name: str | None = None
+    color: str | None = None
 
 
 class TagMeasurementRequest(BaseModel):
@@ -193,74 +200,6 @@ def _source_format(path: str) -> str | None:
     }.get(suffix)
 
 
-def _qcodes_database_path(path: str) -> str | None:
-    """Return the database part of a QCoDeS run reference."""
-    disk_path, separator, fragment = path.partition("#")
-    if (
-        not separator
-        or not fragment.startswith("run_id=")
-        or Path(disk_path).suffix.lower() not in {".db", ".sqlite"}
-    ):
-        return None
-    return str(Path(disk_path))
-
-
-def _migrate_qcodes_run_notes(session: Session, db_path: str, db_uuid: str) -> None:
-    """Move notes keyed by per-run GUIDs onto the database UID."""
-    run_prefix = f"{db_path}#run_id="
-    run_rows = session.exec(
-        select(Measurement).where(Measurement.abs_path.startswith(run_prefix))
-    ).all()
-    for run_row in run_rows:
-        try:
-            path_run_id = int((run_row.abs_path or "").removeprefix(run_prefix))
-        except ValueError:
-            continue
-        legacy_notes = session.exec(select(Note).where(Note.uuid == run_row.uuid)).all()
-        for legacy in legacy_notes:
-            run_id = legacy.run_id or path_run_id
-            current = session.get(Note, (db_uuid, legacy.user_id, run_id))
-            if current is None:
-                session.add(
-                    Note(
-                        uuid=db_uuid,
-                        user_id=legacy.user_id,
-                        run_id=run_id,
-                        body=legacy.body,
-                        updated_at=legacy.updated_at,
-                    )
-                )
-            elif legacy.updated_at > current.updated_at:
-                current.body = legacy.body
-                current.updated_at = legacy.updated_at
-            session.delete(legacy)
-
-
-def _ensure_qcodes_database(path: str, attrs: dict) -> str | None:
-    """Return the persistent Qimchi UID shared by every run in one QCoDeS DB."""
-    db_path = _qcodes_database_path(path)
-    if db_path is None:
-        return None
-    with session_scope() as session:
-        measurement = session.exec(
-            select(Measurement).where(
-                Measurement.abs_path == db_path,
-                Measurement.uuid_origin == "qimchi-qcodes-db",
-            )
-        ).first()
-        if measurement is None:
-            measurement = Measurement(
-                uuid=str(uuid4()),
-                abs_path=db_path,
-                source_format="qcodes",
-                uuid_origin="qimchi-qcodes-db",
-            )
-            session.add(measurement)
-        measurement.last_opened = _utcnow()
-        _migrate_qcodes_run_notes(session, db_path, measurement.uuid)
-        return measurement.uuid
-
-
 def _upsert_measurement(
     session: Session,
     path: str,
@@ -314,8 +253,10 @@ def _canonical_path(path: str, dataset) -> str:
 async def _resolve(
     path: str, attrs: dict | None
 ) -> tuple[str | None, str | None, dict | None, str]:
-    """Resolve dataset identity from attrs, loading data only when needed."""
-    uuid, origin = resolve_from_attrs(attrs)
+    """Resolve dataset identity, loading data only when needed."""
+    uuid, origin = await asyncio.to_thread(
+        identity_index.resolve, path, attrs, None, load=False
+    )
     if uuid:
         return uuid, origin, attrs, path
 
@@ -330,16 +271,27 @@ async def _resolve(
         )
         return None, None, attrs, path
 
-    if attrs is None:
-        attrs = _lean_attrs(ds)
-    uuid, origin = await asyncio.to_thread(resolve_identity, attrs, ds)
-    return uuid, origin, attrs, _canonical_path(path, ds)
+    try:
+        if attrs is None:
+            attrs = _lean_attrs(ds)
+        path = _canonical_path(path, ds)
+        uuid, origin = await asyncio.to_thread(identity_index.resolve, path, attrs, ds)
+    finally:
+        try:
+            ds.close()
+        except Exception:
+            pass
+    return uuid, origin, attrs, path
 
 
 def library_metadata(dataset_path: Path | str, dataset_uuid: str | None = None) -> dict:
     """Return export metadata, including library state when available."""
     if dataset_uuid is None:
-        dataset_uuid = Path(dataset_path).stem
+        try:
+            dataset_uuid = identity_index.resolve(str(dataset_path))[0]
+        except Exception:
+            logger.debug("No measurement ID for %s", dataset_path, exc_info=True)
+        dataset_uuid = dataset_uuid or Path(dataset_path).stem
 
     meta: dict = {
         "dataset_uuid": dataset_uuid,
@@ -360,13 +312,8 @@ def library_metadata(dataset_path: Path | str, dataset_uuid: str | None = None) 
         from .shared.db import session_scope
 
         with session_scope() as session:
-            # Prefer the canonical filename UUID, with path lookup for legacy rows.
             measurement = session.get(Measurement, dataset_uuid)
-            if measurement is None:
-                measurement = session.exec(
-                    select(Measurement).where(Measurement.abs_path == str(dataset_path))
-                ).first()
-            measurement_uuid = measurement.uuid if measurement else dataset_uuid
+            measurement_uuid = dataset_uuid
             meta["measurement_uuid"] = measurement_uuid
             if measurement is not None:
                 meta["uuid_origin"] = measurement.uuid_origin
@@ -420,8 +367,11 @@ def _read_cached_attrs(path: str) -> dict | None:
     if fingerprint is None:
         return None
     with session_scope() as session:
+        # A path may have held several measurements; use the most recent one.
         row = session.exec(
-            select(Measurement).where(Measurement.abs_path == path)
+            select(Measurement)
+            .where(Measurement.abs_path == path)
+            .order_by(Measurement.last_opened.desc())
         ).first()
         if row is None or not row.metadata_json:
             return None
@@ -435,25 +385,6 @@ def _read_cached_attrs(path: str) -> dict | None:
         if not isinstance(cached, dict) or "unlabelled_dimensions" not in cached:
             return None
         return cached
-
-
-def _update_existing_cached_attrs(path: str, attrs: dict) -> bool:
-    """Refresh an existing cache row and return whether one was found."""
-    fingerprint = _fingerprint(path)
-    if fingerprint is None:
-        return False
-    with session_scope() as session:
-        row = session.exec(
-            select(Measurement).where(Measurement.abs_path == path)
-        ).first()
-        if row is None:
-            return False
-        try:
-            row.metadata_json = json.dumps(attrs)
-        except (TypeError, ValueError):
-            return True  # row exists; just couldn't serialise. Don't re-create.
-        row.source_fingerprint = fingerprint
-        return True
 
 
 def _write_cached_attrs(
@@ -483,19 +414,10 @@ async def store_cached_attrs(path: str, attrs: dict, dataset=None) -> None:
         return
     path = _canonical_path(path, dataset)
     try:
-        database_uuid = await asyncio.to_thread(_ensure_qcodes_database, path, attrs)
-        if database_uuid:
-            # Returned with /load-attrs/ so Notes can use one stable database
-            # identity plus the run integer, rather than each run's own GUID.
-            attrs["qimchi_db_uuid"] = database_uuid
-        cacheable = _is_cacheable(path)
-        # Refresh registered rows without resolving identity again.
-        if cacheable and await asyncio.to_thread(
-            _update_existing_cached_attrs, path, attrs
-        ):
-            return
         # Register on first open so caching does not depend on hearting or tagging.
-        uuid, origin = await asyncio.to_thread(resolve_identity, attrs, dataset)
+        uuid, origin = await asyncio.to_thread(
+            identity_index.resolve, path, attrs, dataset
+        )
         await asyncio.to_thread(_write_cached_attrs, path, attrs, uuid, origin)
     except Exception:
         logger.debug("library: metadata cache write failed for %s", path, exc_info=True)
@@ -524,16 +446,38 @@ def _register(
         )
 
 
+def _qcodes_folder_uuid(path: str) -> str | None:
+    """Return the stable UUID of a QCoDeS database or date group."""
+    disk, _, fragment = path.partition("#")
+    if Path(disk).suffix.lower() not in {".db", ".sqlite"}:
+        return None
+    if fragment and not fragment.startswith("date="):
+        return None
+    first_guid = file_keys.qcodes_first_guid(disk)
+    if not first_guid:
+        return None
+    return qcodes_database_uuid(first_guid, fragment.removeprefix("date=") or None)
+
+
 def _register_folder(path: str) -> StateOut:
     # Explorer treats QCoDeS databases and date groups as folders.
     if not Path(path.partition("#")[0]).exists():
         raise HTTPException(status_code=404, detail=f"No folder at {path}")
-    uuid = folder_uuid(path)
+    database_uuid = _qcodes_folder_uuid(path)
+    uuid = database_uuid or folder_uuid(path)
     with session_scope() as session:
         folder = session.get(Measurement, uuid)
         if folder is None:
-            folder = Measurement(uuid=uuid, uuid_origin="folder-path")
+            folder = Measurement(
+                uuid=uuid, uuid_origin="qcodes-db" if database_uuid else "folder-path"
+            )
             session.add(folder)
+            if database_uuid:
+                # Hearts given before databases were named after their first run.
+                session.flush()
+                identity_index.adopt_annotations(
+                    session, folder_uuid(path), database_uuid
+                )
         folder.abs_path = path
         folder.source_format = "folder"
         folder.last_opened = _utcnow()
@@ -555,19 +499,40 @@ def _set_heart(uuid: str, hearted: bool) -> StateOut:
         return StateOut(uuid=uuid, hearted=hearted, trashed=bool(state.trashed))
 
 
-def _qcodes_date_folder_runs(folder_path: str) -> list[str]:
-    """Return run references for a QCoDeS date group."""
-    db_path, _, fragment = folder_path.partition("#")
-    if not fragment.startswith("date="):
-        return []
+def _qcodes_folder_runs(folder_path: str) -> list[str]:
+    """Return run GUIDs from a QCoDeS database or date group."""
     from .data_loader import list_qcodes_runs
     from .dirtree import qcodes_run_day
 
-    day = fragment.removeprefix("date=")
+    db_path, _, fragment = folder_path.partition("#")
+    if Path(db_path).suffix.lower() not in {".db", ".sqlite"}:
+        return []
+    if fragment and not fragment.startswith("date="):
+        return []
+    day = fragment.removeprefix("date=") if fragment else None
     try:
         runs = list_qcodes_runs(db_path)
     except Exception:
         logger.warning("library: could not list the runs in %s", db_path, exc_info=True)
+        return []
+    return [
+        run["guid"]
+        for run in runs
+        if run.get("guid")
+        and (day is None or qcodes_run_day(run["run_timestamp"]) == day)
+    ]
+
+
+def _qcodes_date_folder_runs(folder_path: str) -> list[str]:
+    """Return run references for a QCoDeS date group."""
+    from .data_loader import list_qcodes_runs
+    from .dirtree import qcodes_run_day
+
+    db_path, _, fragment = folder_path.partition("#")
+    day = fragment.removeprefix("date=")
+    try:
+        runs = list_qcodes_runs(db_path)
+    except Exception:
         return []
     return [
         f"{db_path}#run_id={run['run_id']}"
@@ -576,44 +541,108 @@ def _qcodes_date_folder_runs(folder_path: str) -> list[str]:
     ]
 
 
-def _unheart_folder_descendants(session: Session, folder_path: str) -> list[str]:
-    """Clear descendant hearts in one statement and return their paths."""
-    base = folder_path.rstrip("/\\")
-    prefixes = [f"{base}/", f"{base}\\", f"{base}#"]
-    exact = _qcodes_date_folder_runs(base)
+def _uuids_with_key_below(session: Session, prefix: str, separator: str) -> set[str]:
+    from .db_models import MeasurementKey
+
+    return set(
+        session.exec(
+            select(MeasurementKey.uuid).where(
+                or_(
+                    MeasurementKey.key == prefix,
+                    MeasurementKey.key.startswith(
+                        f"{prefix}{separator}", autoescape=True
+                    ),
+                )
+            )
+        ).all()
+    )
+
+
+def _measurements_below(session: Session, base: str) -> set[str]:
+    """Return measurement UUIDs currently found below a folder."""
+    from .db_models import DatasetScanCache
+
     store, separator, group = base.partition("#dt_group=")
     if separator:
-        # A DataTree group's datasets are addressed by #dt_path=, not by its own path.
+        # A DataTree group holds the file's groups below it.
+        key = session.exec(
+            select(DatasetScanCache.file_key).where(DatasetScanCache.abs_path == store)
+        ).first()
+        if not key:
+            return set()
+        return _uuids_with_key_below(
+            session, identity_index.dataset_key(key, group), "/"
+        )
+    if "#" in base:
+        return set()
+    keys = session.exec(
+        select(DatasetScanCache.file_key).where(
+            or_(
+                DatasetScanCache.abs_path.startswith(f"{base}/", autoescape=True),
+                DatasetScanCache.abs_path.startswith(f"{base}\\", autoescape=True),
+            ),
+            DatasetScanCache.file_key.is_not(None),
+        )
+    ).all()
+    found: set[str] = set()
+    for key in keys:
+        found |= _uuids_with_key_below(session, key, "#")
+    return found
+
+
+def _unheart_folder_descendants(session: Session, folder_path: str) -> list[tuple]:
+    """Clear the hearts of everything in a folder; return their UUIDs and paths."""
+    base = folder_path.rstrip("/\\")
+    uuids = _measurements_below(session, base) | set(_qcodes_folder_runs(base))
+    # Measurements in files not scanned since Qimchi started reading file keys.
+    store, separator, group = base.partition("#dt_group=")
+    exact: list[str] = []
+    if separator:
         exact.append(f"{store}#dt_path={group}")
-        prefixes.append(f"{store}#dt_path={group}/")
-    descendants = session.exec(
-        select(Measurement.uuid, Measurement.abs_path)
-        .join(MeasurementState, MeasurementState.uuid == Measurement.uuid)
+        prefixes = [f"{store}#dt_path={group}/"]
+    elif "#date=" in base:
+        prefixes = []
+        exact = _qcodes_date_folder_runs(base)
+    elif "#" in base:
+        prefixes = []
+    else:
+        prefixes = [f"{base}/", f"{base}\\", f"{base}#"]
+    if prefixes or exact:
+        uuids.update(
+            session.exec(
+                select(Measurement.uuid).where(
+                    or_(
+                        *(
+                            Measurement.abs_path.startswith(prefix, autoescape=True)
+                            for prefix in prefixes
+                        ),
+                        Measurement.abs_path.in_(exact),
+                    )
+                )
+            ).all()
+        )
+    if not uuids:
+        return []
+    hearted = session.exec(
+        select(MeasurementState.uuid, Measurement.abs_path)
+        .join(Measurement, Measurement.uuid == MeasurementState.uuid, isouter=True)
         .where(
             MeasurementState.user_id == LOCAL_USER_ID,
             MeasurementState.hearted == True,  # noqa: E712
-            or_(
-                *(
-                    Measurement.abs_path.startswith(prefix, autoescape=True)
-                    for prefix in prefixes
-                ),
-                Measurement.abs_path.in_(exact),
-            ),
+            MeasurementState.uuid.in_(uuids),
         )
     ).all()
-    if not descendants:
+    if not hearted:
         return []
-
-    uuids = [uuid for uuid, _path in descendants]
     session.execute(
         update(MeasurementState)
         .where(
             MeasurementState.user_id == LOCAL_USER_ID,
-            MeasurementState.uuid.in_(uuids),
+            MeasurementState.uuid.in_([uuid for uuid, _ in hearted]),
         )
         .values(hearted=False, updated_at=_utcnow())
     )
-    return [path for _uuid, path in descendants if path is not None]
+    return list(hearted)
 
 
 def _set_trash(uuid: str, trashed: bool) -> StateOut:
@@ -623,19 +652,18 @@ def _set_trash(uuid: str, trashed: bool) -> StateOut:
             raise HTTPException(status_code=404, detail=f"Unknown measurement {uuid}")
         state = _get_state_row(session, uuid)
         state.trashed = trashed
-        unhearted_paths: list[str] = []
+        unhearted: list[tuple] = []
         if trashed:
             state.hearted = False
             if measurement.source_format == "folder" and measurement.abs_path:
-                unhearted_paths = _unheart_folder_descendants(
-                    session, measurement.abs_path
-                )
+                unhearted = _unheart_folder_descendants(session, measurement.abs_path)
         state.updated_at = _utcnow()
         return StateOut(
             uuid=uuid,
             hearted=bool(state.hearted),
             trashed=trashed,
-            unhearted_paths=unhearted_paths,
+            unhearted_paths=[path for _uuid, path in unhearted if path],
+            unhearted_uuids=[uuid for uuid, _path in unhearted],
         )
 
 
@@ -697,7 +725,10 @@ def _list_tags() -> list[TagOut]:
             select(MeasurementTag.tag_id, func.count()).group_by(MeasurementTag.tag_id)
         ).all():
             counts[tag_id] = int(count)
-        return [TagOut(id=t.id, name=t.name, count=counts.get(t.id, 0)) for t in rows]
+        return [
+            TagOut(id=t.id, name=t.name, color=t.color, count=counts.get(t.id, 0))
+            for t in rows
+        ]
 
 
 def _rename_tag(tag_id: int, name: str) -> TagOut:
@@ -727,7 +758,28 @@ def _rename_tag(tag_id: int, name: str) -> TagOut:
                 select(MeasurementTag).where(MeasurementTag.tag_id == tag_id)
             ).all()
         )
-        return TagOut(id=tag.id, name=tag.name, count=count)
+        return TagOut(id=tag.id, name=tag.name, color=tag.color, count=count)
+
+
+_TAG_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _set_tag_color(tag_id: int, color: str | None) -> TagOut:
+    """Set a tag color, or pass ``None`` to clear it."""
+    if color is not None and not _TAG_COLOR.match(color):
+        raise HTTPException(status_code=400, detail="Use a hex color such as #3b82f6")
+    with session_scope() as session:
+        tag = session.get(Tag, tag_id)
+        if tag is None or tag.user_id != LOCAL_USER_ID:
+            raise HTTPException(status_code=404, detail="Unknown tag")
+        tag.color = color.lower() if color else None
+        session.add(tag)
+        count = len(
+            session.exec(
+                select(MeasurementTag).where(MeasurementTag.tag_id == tag_id)
+            ).all()
+        )
+        return TagOut(id=tag.id, name=tag.name, color=tag.color, count=count)
 
 
 def _create_tag(name: str) -> TagOut:
@@ -739,7 +791,7 @@ def _create_tag(name: str) -> TagOut:
             select(Tag).where(Tag.user_id == LOCAL_USER_ID, Tag.name == name)
         ).first()
         if existing is not None:
-            return TagOut(id=existing.id, name=existing.name)
+            return TagOut(id=existing.id, name=existing.name, color=existing.color)
         tag = Tag(user_id=LOCAL_USER_ID, name=name)
         session.add(tag)
         session.flush()  # populate tag.id before the session closes
@@ -983,7 +1035,15 @@ async def create_tag(req: CreateTagRequest) -> TagOut:
 
 @router.patch("/tags/{tag_id}", response_model=TagOut)
 async def rename_tag(tag_id: int, req: RenameTagRequest) -> TagOut:
-    return await asyncio.to_thread(_rename_tag, tag_id, req.name)
+    """Update a tag's name, color, or both."""
+    if req.name is None and "color" not in req.model_fields_set:
+        raise HTTPException(status_code=400, detail="Nothing to change")
+    out = None
+    if req.name is not None:
+        out = await asyncio.to_thread(_rename_tag, tag_id, req.name)
+    if "color" in req.model_fields_set:
+        out = await asyncio.to_thread(_set_tag_color, tag_id, req.color)
+    return out
 
 
 @router.delete("/tags/{tag_id}")
