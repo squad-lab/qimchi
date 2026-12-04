@@ -29,6 +29,12 @@ export const RELEASE_HIGHLIGHTS: Record<string, Highlight[]> = {
       title: "Smoother plotting workflow",
       body: "Basket selection, Composer plotting, and shared plot panels behave more consistently.",
     },
+    {
+      title: "Marks that follow your files",
+      body: "Hearts, tags, and notes stay with a measurement when you rename or move it.",
+    },
+    { title: "Tag colors", body: "Give each tag a color from the tag menu." },
+    { title: "Measurement dates", body: "Each plot shows when its measurement started." },
   ],
 };
 
