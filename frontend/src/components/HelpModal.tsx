@@ -91,7 +91,7 @@ const ExplorerHelp = memo(() => (
             <span>
               The modified date appears when Explorer is wide enough, either in expanded view or
               after you widen the sidebar. Times are in UTC unless you choose local time in
-              Settings; hover over one to see both
+              Settings, where you can also show seconds; hover over one to see both
             </span>
           </li>
         </ul>
@@ -182,13 +182,15 @@ const ExplorerHelp = memo(() => (
         Hearts, Trash &amp; Tags
       </h4>
       <p className="text-gray-600">
-        Mark measurements so they are easy to find later. Hearts, trash status and tags are stored
-        in your Qimchi library and stay with a measurement if its file is renamed or moved.
+        Mark measurements so they are easy to find later. Hearts, trash status, and tags are stored
+        in your Qimchi library and stay with a measurement if its file is renamed, moved, or
+        rewritten in place. Qimchi identifies measurements by their contents rather than their
+        paths.
       </p>
       <ul className="space-y-2 text-gray-600">
         <li className="flex gap-2 leading-relaxed">
           <Heart size={14} className="shrink-0 mt-1 text-red-500" />
-          <span>Use the heart on a row to mark a measurement as a favourite</span>
+          <span>Use the heart on a row to mark a measurement as a favorite</span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <Trash2 size={14} className="shrink-0 mt-1 text-blue-500" />
@@ -196,7 +198,15 @@ const ExplorerHelp = memo(() => (
         </li>
         <li className="flex gap-2 leading-relaxed">
           <TagIcon size={14} className="shrink-0 mt-1 text-indigo-500" />
-          <span>Add one or more tags to organise a measurement</span>
+          <span>Add one or more tags to organize a measurement</span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Choose a tag color from the tag menu using the color picker or a hex code. A measurement
+            with one tag uses that color for its icon; one with several tags uses a gray double-tag
+            icon. The wide Explorer lists each measurement&apos;s tags beside its name
+          </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
@@ -216,7 +226,8 @@ const ExplorerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            QCoDeS databases and date groups support folder marks, which also apply to their runs
+            QCoDeS databases and date groups support folder marks that also apply to their runs. A
+            database keeps its marks when its file is renamed or moved
           </span>
         </li>
       </ul>
@@ -772,7 +783,15 @@ const ViewerHelp = memo(() => (
           <span>
             Plot titles identify their measurements. Qanary shows an experiment and short ID; QCoDeS
             shows a run number and name; Quantify shows a name and TUID. Other files show their
-            names. Source details appear below, and long names are shortened in the middle
+            names. Source details appear below. A long title wraps onto a second line and is
+            shortened in the middle only if two lines are not enough
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            The date in the bottom-left corner shows when the measurement started. In Settings &gt;
+            Plots, you can choose its format, hide seconds, or hide the date
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -1177,7 +1196,8 @@ const NotesHelp = memo(() => (
       </h3>
       <p className="text-gray-600 mb-3">
         Write Markdown notes for any supported dataset, including QCoDeS runs. Notes are stored in
-        Qimchi&apos;s local library.
+        Qimchi&apos;s local library. Each measurement has its own note, which stays with it when its
+        file is renamed or moved.
       </p>
     </div>
 
@@ -1267,11 +1287,12 @@ const SettingsHelp = memo(() => (
           <strong>Plots</strong>: choose which plots are created for a new measurement, whether
           custom plots are recreated, how wide plots are and whether they use a square aspect ratio,
           which direction LineCut starts in, how far Shift with an arrow key moves a LineCut marker,
-          and how many closed plots to keep
+          and how many closed plots to keep. The Date section controls whether plots show when their
+          measurement started and which format plots and the Basket use
         </li>
         <li>
-          <strong>Explorer</strong>, <strong>Live</strong> and <strong>Export</strong>: set the sort
-          order, automatic Basket additions and exported image formats
+          <strong>Explorer</strong>, <strong>Live</strong> and <strong>Export</strong>: set Explorer
+          sorting and time display, automatic Basket additions, and exported image formats
         </li>
         <li>
           <strong>Updates</strong> (desktop app): check for updates, include preview releases and
