@@ -301,6 +301,10 @@ def _factor_derived_units(factors: Mapping[str, int]) -> dict[str, int]:
     remaining = {symbol: power for symbol, power in factors.items() if power}
     rendered: dict[str, int] = {}
     for identity, symbol in _DERIVED_FACTORS:
+        # To ensure V/s is left as-is and not as Hz·V
+        # 1/s alone is shown as Hz (see _canonical_symbol)
+        if all(power < 0 for power in identity.values()):
+            continue
         while all(
             remaining.get(base, 0) >= power
             if power > 0
@@ -345,26 +349,54 @@ def _engineering_exponent(scale: float) -> int | None:
     return exponent if exponent in _EXPONENT_TO_PREFIX else None
 
 
+def _split_factors(
+    factors: Mapping[str, int],
+) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    factors = _factor_derived_units(factors)
+    numerator = [(symbol, power) for symbol, power in factors.items() if power > 0]
+    denominator = [(symbol, -power) for symbol, power in factors.items() if power < 0]
+    return sorted(numerator), sorted(denominator)
+
+
+def _prefix_power(factors: Mapping[str, int]) -> int:
+    """
+    Return the power of the prefixed factor, or 0 when no prefix is valid.
+
+    Prefix the first numerator factor. Its power scales the prefix, so mm² is
+    10⁻⁶ m². For reciprocal units, prefix a first-power denominator factor;
+    for example, 1/mV is 10³/V.
+
+    """
+    if _canonical_symbol(factors):
+        return 1
+    numerator, denominator = _split_factors(factors)
+    if numerator:
+        return numerator[0][1]
+    if denominator and denominator[0][1] == 1:
+        return 1
+    return 0
+
+
 def _format_factors(
     factors: Mapping[str, int], *, prefix_exponent: int = 0, latex: bool = False
 ) -> str:
+    """
+    Format a unit with ``prefix_exponent`` applied to its first factor.
+
+    The exponent applies to the symbol: 3 on m² produces km², or 10⁶ m².
+
+    """
     canonical = _canonical_symbol(factors)
     prefix = _EXPONENT_TO_PREFIX.get(prefix_exponent)
     if canonical and prefix is not None:
         symbol = f"{prefix}{canonical}"
         return _format_symbol(symbol, latex=latex)
 
-    factors = _factor_derived_units(factors)
-
-    numerator = [(symbol, power) for symbol, power in factors.items() if power > 0]
-    denominator = [(symbol, -power) for symbol, power in factors.items() if power < 0]
-    numerator.sort()
-    denominator.sort()
-    # Prefix only first-power units; for example, kV² scales by 10⁶, not 10³.
+    numerator, denominator = _split_factors(factors)
     if prefix_exponent and prefix is not None:
-        if numerator and numerator[0][1] == 1:
-            numerator[0] = (f"{prefix}{numerator[0][0]}", 1)
-        elif not numerator and denominator and denominator[0][1] == 1:
+        if numerator:
+            numerator[0] = (f"{prefix}{numerator[0][0]}", numerator[0][1])
+        elif denominator and denominator[0][1] == 1:
             # 1/V displayed at 10³ means "per mV": the prefix inverts.
             inverse_prefix = _EXPONENT_TO_PREFIX.get(-prefix_exponent)
             if inverse_prefix is not None:
@@ -392,8 +424,16 @@ def render_unit(unit: Unit | str | None, *, latex: bool = False) -> str:
     if parsed.is_dimensionless:
         return ""
     exponent = _engineering_exponent(parsed.scale)
-    if exponent is not None:
-        return _format_factors(parsed.factor_map, prefix_exponent=exponent, latex=latex)
+    power = _prefix_power(parsed.factor_map)
+    if exponent is not None and (exponent == 0 or power):
+        symbol_exponent = exponent // power if power else 0
+        if (
+            symbol_exponent * power == exponent
+            and symbol_exponent in _EXPONENT_TO_PREFIX
+        ):
+            return _format_factors(
+                parsed.factor_map, prefix_exponent=symbol_exponent, latex=latex
+            )
     base = _format_factors(parsed.factor_map, latex=latex)
     scale_text = f"{parsed.scale:g}"
     return f"{scale_text}\\,{base}" if latex else f"{scale_text} {base}"
@@ -467,8 +507,15 @@ def format_quantity(
             f"{render_unit(parsed, latex=latex)}"
         )
     value_in_base_units = value * parsed.scale
-    prefix_exponent = _nearest_prefix_exponent(value_in_base_units)
-    displayed_value = value_in_base_units / (10.0**prefix_exponent)
+    power = _prefix_power(parsed.factor_map)
+    # A prefix on m² moves the value by 10⁶ per step, so pick it from the
+    # value's square root: 0.0021 m² is 2100 mm².
+    prefix_exponent = (
+        _nearest_prefix_exponent(abs(value_in_base_units) ** (1 / power))
+        if power > 0
+        else 0
+    )
+    displayed_value = value_in_base_units / (10.0 ** (prefix_exponent * max(power, 0)))
     unit_text = _format_factors(
         parsed.factor_map, prefix_exponent=prefix_exponent, latex=latex
     )
@@ -655,6 +702,8 @@ def _takes_prefix(unit: Unit) -> bool:
     For example, V²·s would read as (mV)².
 
     """
+    if _prefix_power(unit.factor_map) != 1:
+        return False
     plain = _format_factors(unit.factor_map)
     return any(
         _format_factors(unit.factor_map, prefix_exponent=exponent) != plain
@@ -697,6 +746,7 @@ def _axis_unit_layout_definition(definition: Mapping[str, Any]) -> dict[str, Any
         return enriched
 
     unprefixed = _format_factors(parsed.factor_map, latex=True)
+    power = _prefix_power(parsed.factor_map)
     units: dict[str, str] = {}
     units_text: dict[str, str] = {}
     titles: dict[str, str] = {}
@@ -707,13 +757,13 @@ def _axis_unit_layout_definition(definition: Mapping[str, Any]) -> dict[str, Any
             latex=True,
         )
         # Do not offer prefixes that the rendered unit cannot represent.
-        if exponent and latex_unit == unprefixed:
+        if exponent and (not power or latex_unit == unprefixed):
             continue
-        units[str(exponent)] = latex_unit
-        units_text[str(exponent)] = _format_factors(
-            parsed.factor_map, prefix_exponent=exponent
-        )
-        titles[str(exponent)] = _axis_title_with_rendered_unit(
+        # Keyed by how far the values move: mm² is 10⁻⁶ m².
+        key = str(exponent * power) if exponent else "0"
+        units[key] = latex_unit
+        units_text[key] = _format_factors(parsed.factor_map, prefix_exponent=exponent)
+        titles[key] = _axis_title_with_rendered_unit(
             normalized["label"],
             latex_unit,
         )

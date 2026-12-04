@@ -135,16 +135,39 @@ def test_inverse_units_carry_an_engineering_prefix():
     assert r"\frac{1}{\mathrm{kV}}" in titles["-3"]
 
 
-def test_units_that_cannot_carry_a_prefix_offer_no_engineering_scales():
-    """Prefixing V^2 would scale by 10^6, so no exponent but 0 is offered.
+def test_squared_unit_scales_match_the_value_exponent():
+    """mV² is 10^-6 V², so its scale exponent is -6 rather than -3.
 
-    An entry here would let the frontend divide ticks by 10^n under a title
-    still showing the unprefixed unit.
+    Keyed under -3, the frontend would divide ticks by 10^-3 under a title
+    that means 10^-6.
 
     """
     definition = units._axis_unit_layout_definition({"label": "P", "unit": "V^2"})
 
+    assert all(int(key) % 6 == 0 for key in definition["engineering_units_text"])
+    assert definition["engineering_units_text"]["-6"] == "mV²"
+    assert "-3" not in definition["engineering_units_text"]
+
+
+def test_units_that_cannot_carry_a_prefix_offer_no_engineering_scales():
+    """A prefix cannot go on 1/V² without changing what it means."""
+    definition = units._axis_unit_layout_definition({"label": "P", "unit": "1/V^2"})
+
     assert list(definition["engineering_titles"]) == ["0"]
+
+
+def test_values_in_squared_units_keep_their_prefix():
+    assert units.format_quantity(0.0021, "m^2") == "2100 mm²"
+    assert units.format_quantity(2.1e-6, "m^2") == "2.1 mm²"
+    assert units.format_quantity(4e-6, "A^2") == "4 mA²"
+    assert units.render_unit("mm^2") == "mm²"
+    assert units.render_unit("kV^2") == "kV²"
+
+
+def test_rate_unit_is_not_rewritten_as_frequency_times_unit():
+    assert units.render_unit("V/s") == "V/s"
+    assert units.format_quantity(0.002, "V/s") == "2 mV/s"
+    assert units.render_unit("1/s") == "Hz"
 
 
 def test_hover_titles_are_plain_text():
