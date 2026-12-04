@@ -480,14 +480,15 @@ Qimchi's backend supports loading datasets in any format that can be converted t
 - MATLAB `.mat` files
 - `xarray` DataTrees (hierarchical datasets)
 - SQLite-backed containers with `xarray`-compatible structure
-- Custom formats convertible to `xarray` via user-defined loaders (see [Custom Dataset Support](https://qimchi.squad-lab.org/docs/custom-datasets/))
+
+For guidance on axes, units, plot titles, and metadata in custom datasets, see [Writing Qimchi-friendly datasets](https://qimchi.squad-lab.org/docs/custom-datasets/).
 
 Complex-valued variables, from any of these, are split into their amplitude, phase (in radians), real and imaginary parts, so each can be plotted and filtered like any other variable.
 
 ## Measurements
 Measurement examples referencing `qanary` can be found in its own repository. Refer to [its repository](https://gitlab.com/squad-lab/qanary) for more details. If you need `qanary`, the project must be installed manually; it is no longer installed automatically by the Qimchi installer.
 
-To plot measurements from your own code while they run, use [Qimchi-Connect](https://gitlab.com/squad-lab/qimchi-connect). It works with any measurement code and has ready-made support for QCoDeS and Quantify.
+To plot measurements from your own code while they run, use [Qimchi-Connect](https://gitlab.com/squad-lab/qimchi-connect). It works with any measurement code and has ready-made support for QCoDeS and Quantify. See [Plotting live measurements](https://qimchi.squad-lab.org/docs/live-measurements/) for usage instructions.
 
 ## Contributing
 
