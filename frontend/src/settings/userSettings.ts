@@ -1,4 +1,5 @@
 import type { PlotAppearanceSettings } from "../components/types";
+import { DATE_FORMATS, type DateFormat } from "../utils/measurementDate";
 import {
   FACTORY_APPEARANCE_SETTINGS,
   mergeAppearanceDefaults,
@@ -54,11 +55,19 @@ export interface UserSettings {
     closedPlotsLimit: number;
     /** Whether the color histogram's bars use a log scale. */
     colorHistogramLogCounts: boolean;
+    /** Whether each plot shows when its measurement started. */
+    showDate: boolean;
+    /** Date format used by plots and Basket details. */
+    dateFormat: DateFormat;
+    /** Whether plot dates include seconds. */
+    dateSeconds: boolean;
   };
   explorer: {
     sortBy: ExplorerSort;
     /** Time zone of the dates and times shown in the Explorer. */
     timeZone: ExplorerTimeZone;
+    /** Whether Explorer times include seconds. */
+    showSeconds: boolean;
   };
   live: {
     autoAddToBasket: boolean;
@@ -113,8 +122,11 @@ export const FACTORY_SETTINGS: UserSettings = {
     lineCutMarkerStep: 5,
     closedPlotsLimit: 25,
     colorHistogramLogCounts: true,
+    showDate: true,
+    dateFormat: "DD-MM-YYYY HH:mm:ss",
+    dateSeconds: true,
   },
-  explorer: { sortBy: "timestamp", timeZone: "utc" },
+  explorer: { sortBy: "timestamp", timeZone: "utc", showSeconds: false },
   live: { autoAddToBasket: true, minRefreshMs: 300 },
   export: { formats: ["png", "svg"], variants: ["light", "dark"], scale: null, folder: null },
   desktop: { checkForUpdates: true, previewReleases: false },
@@ -142,6 +154,7 @@ const ENUM_LEAVES: Record<string, readonly unknown[]> = {
   "plots.plottingBehaviour": ["heatmapOrLine", "both", "none"],
   "plots.lineCutDirection": ["horizontal", "vertical", "oblique"],
   "plots.lineCutMarkerStep": LINE_CUT_MARKER_STEPS,
+  "plots.dateFormat": DATE_FORMATS,
   "live.minRefreshMs": LIVE_REFRESH_STEPS,
 };
 

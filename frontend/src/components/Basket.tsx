@@ -39,6 +39,8 @@ import SectionRibbon, { ribbonButtonClass } from "./SectionRibbon";
 import { BASKET_FULL_MESSAGE, MAX_BASKET_ITEMS } from "../utils/basketLimit";
 import { useShortcut } from "../hooks/useGlobalShortcuts";
 import { useSidebarStore } from "../stores/sidebarStore";
+import { useSettingsStore } from "../stores/settingsStore";
+import { DATE_ATTRIBUTES, formatMeasurementDate } from "../utils/measurementDate";
 import { useToast } from "../hooks/useToast";
 import {
   SharedFieldResult,
@@ -634,6 +636,11 @@ const Basket = ({
   );
 
   // Get attribute tooltip content for display
+  const dateFormat = useSettingsStore((state) => state.settings.plots.dateFormat);
+  const attrText = (key: string, value: unknown) =>
+    (DATE_ATTRIBUTES.includes(key) ? formatMeasurementDate(value, dateFormat) : null) ??
+    String(value);
+
   const getAttr = (item: BasketItem) => {
     return item.attributes ? (
       <div className="flex flex-col">
@@ -659,7 +666,7 @@ const Basket = ({
               value !== "N/A" && (
                 <div key={key} className="text-sm" title={`${key}: ${value}`}>
                   <span className="font-medium text-blue-200">{key}:</span>{" "}
-                  <span className="text-white">{String(value)}</span>
+                  <span className="text-white">{attrText(key, value)}</span>
                 </div>
               ),
           )}

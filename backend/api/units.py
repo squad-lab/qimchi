@@ -22,6 +22,9 @@ COLORBAR_GUTTER_MIN_PX = 110
 COLORBAR_GUTTER_MAX_PX = 180
 # Covers the annotation's 0.02-paper offset from the plot's right edge.
 COLORBAR_GUTTER_PADDING_PX = 16
+# 6.75 is also a little bit off, but the best compromise for now
+COLORBAR_TITLE_XSHIFT_PX = 6.75
+COLORBAR_TITLE_YSHIFT_PX = -8
 # Fira Sans glyph width adjusted for MathJax's smaller fraction terms.
 _COLORBAR_GLYPH_EM = 0.45
 TITLE_TEMPLATE_KEY = "title_template"
@@ -881,7 +884,9 @@ def colorbar_title_annotation(text: str) -> dict[str, Any]:
         "xref": "paper",
         "yref": "paper",
         "x": 1.02,
-        "y": 0.88,
+        "xshift": COLORBAR_TITLE_XSHIFT_PX,
+        "y": 0.84,
+        "yshift": COLORBAR_TITLE_YSHIFT_PX,
         "xanchor": "left",
         "yanchor": "bottom",
         "align": "left",

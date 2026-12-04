@@ -2198,6 +2198,7 @@ const TreeItemComponent = ({
   const datasetKind = detectDatasetKind(nodeData.path, nodeData.tags);
   const displayName = isDatasetLeafNode ? formatQanaryDatasetName(nodeData.name) : nodeData.name;
   const timeZone = useSettingsStore((state) => state.settings.explorer.timeZone);
+  const showSeconds = useSettingsStore((state) => state.settings.explorer.showSeconds);
   // Library (heart/trash) state for this node, keyed by normalized path.
   const libState = useLibraryStore((s) => s.statesByPath[normalizePath(nodeData.path)]);
   // Inside a trashed folder: shown as trashed, but only the folder can restore it.
@@ -2579,7 +2580,7 @@ const TreeItemComponent = ({
           className="w-40 whitespace-nowrap text-right"
           title={explorerTimeTooltip(nodeData.timestamp)}
         >
-          {formatExplorerTime(nodeData.timestamp, timeZone)}
+          {formatExplorerTime(nodeData.timestamp, timeZone, showSeconds)}
         </span>
       </div>
 

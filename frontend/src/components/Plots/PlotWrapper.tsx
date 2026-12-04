@@ -94,6 +94,7 @@ import { engineeringPresentation, unitMetaFromLayout, minorTickValues } from "./
 import { engineeringFormatter, type AxisUnitMeta } from "../../utils/engineeringFormat";
 import { normalizeMixedLatexTitle } from "../../utils/latexTitle";
 import { sliderChanged } from "../../utils/sliders";
+import { formatMeasurementDate, measurementStart } from "../../utils/measurementDate";
 import {
   cutPlotAxis,
   OBLIQUE_CUT_CAVEAT,
@@ -144,7 +145,9 @@ const createColorbarTitleAnnotation = (text: string) => ({
   xref: "paper" as const,
   yref: "paper" as const,
   x: 1.02,
-  y: 0.88,
+  xshift: 6.75,
+  y: 0.84,
+  yshift: -8,
   xanchor: "left" as const,
   yanchor: "bottom" as const,
   align: "left" as const,
@@ -352,6 +355,26 @@ const PlotWrapper: React.FC<Props> = ({
   const isFiltersModalOpen = usePlotPanelStore((state) => state.open.filters === panelPlotId);
   // Squarify state - when true, force the plot container to maintain 1:1 aspect ratio
   const isSquareMode = useSettingsStore((state) => state.settings.plots.squarify);
+  const showDate = useSettingsStore((state) => state.settings.plots.showDate);
+  const dateFormat = useSettingsStore((state) => state.settings.plots.dateFormat);
+  const dateSeconds = useSettingsStore((state) => state.settings.plots.dateSeconds);
+  const measurementDate = showDate
+    ? formatMeasurementDate(
+        measurementStart(measurementInfo as Record<string, unknown> | undefined),
+        dateFormat,
+        { seconds: dateSeconds },
+      )
+    : null;
+  const dateBadge = measurementDate ? (
+    <div
+      className="plot-date-badge absolute bottom-1 left-3 z-20 inline-flex items-center rounded-full border border-gray-200 bg-white/90 px-2 py-0.5 shadow-sm dark:bg-gray-800/90"
+      aria-label={`Measured ${measurementDate}`}
+    >
+      <span className="text-xs font-medium tabular-nums text-gray-700 dark:text-gray-200">
+        {measurementDate}
+      </span>
+    </div>
+  ) : null;
   const interfaceZoom = useSettingsStore((state) => state.settings.general.zoom);
   // A plot stores only what differs from the user's defaults, so changing a
   // default in Settings reaches every plot that has not overridden that value.
@@ -1018,7 +1041,7 @@ const PlotWrapper: React.FC<Props> = ({
             line: { color: "#2563eb", width: 3 },
             name: "LineCut Preview",
             hovertemplate,
-            // Use the heat map's neutral hover colours.
+            // Use the heat map's neutral hover colors.
             hoverlabel: { bgcolor: "#444", bordercolor: "#fff", font: { color: "#fff" } },
           },
         ],
@@ -1711,14 +1734,14 @@ const PlotWrapper: React.FC<Props> = ({
             }
           }
 
-          // Preserve sweep colours on measured-vs-measured plots.
-          const markerColour = (trace.marker as { color?: unknown } | undefined)?.color;
-          const sweepColoured = markerColour != null && typeof markerColour !== "string";
+          // Preserve sweep colors on measured-vs-measured plots.
+          const markerColor = (trace.marker as { color?: unknown } | undefined)?.color;
+          const sweepColored = markerColor != null && typeof markerColor !== "string";
 
           // Apply line settings if trace has line
           if (trace.line || trace.type === "scatter") {
             updatedTrace.mode =
-              sweepColoured && !settings.line.mode.includes("markers")
+              sweepColored && !settings.line.mode.includes("markers")
                 ? "lines+markers"
                 : settings.line.mode;
             updatedTrace.line = {
@@ -1736,7 +1759,7 @@ const PlotWrapper: React.FC<Props> = ({
           if (trace.marker || trace.type === "scatter") {
             updatedTrace.marker = {
               ...trace.marker,
-              ...(sweepColoured ? {} : { color: settings.marker.color }),
+              ...(sweepColored ? {} : { color: settings.marker.color }),
               size: settings.marker.size,
               symbol: settings.marker.symbol,
               opacity: settings.marker.opacity,
@@ -2078,7 +2101,7 @@ const PlotWrapper: React.FC<Props> = ({
     [],
   );
 
-  // Memoize appearance updates and temporary colour-scale previews.
+  // Memoize appearance updates and temporary color-scale previews.
   const [previewColorscale, setPreviewColorscale] = useState<string | null>(null);
   useEffect(() => {
     if (!isAppearanceModalOpen) setPreviewColorscale(null);
@@ -3852,7 +3875,7 @@ const PlotWrapper: React.FC<Props> = ({
           <div className="plot-content" style={{ height: "calc(100% - 52px)" }}>
             <div className="flex h-full w-full relative">
               <div
-                className={`p-2 pb-0 h-full relative overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
+                className={`p-2 ${dateBadge ? "pb-7" : "pb-0"} h-full relative overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
                 style={{
                   width: showColorHistogram
                     ? `calc(${isLineCutActive ? "50%" : "100%"} - 6rem)`
@@ -3879,6 +3902,7 @@ const PlotWrapper: React.FC<Props> = ({
                     {statusLabel[displayStatus]}
                   </span>
                 </div>
+                {dateBadge}
 
                 <PlotComponent
                   plotJson={maximizedPlotJson}
@@ -4067,7 +4091,7 @@ const PlotWrapper: React.FC<Props> = ({
         <div className="plot-content flex">
           {/* Clipped so a plot not yet resized cannot spill under the histogram. */}
           <div
-            className={`p-2 pb-0 relative min-w-0 flex-1 overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
+            className={`p-2 ${dateBadge ? "pb-7" : "pb-0"} relative min-w-0 flex-1 overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
           >
             <div
               className="plot-status-badge absolute top-3 left-3 z-20 inline-flex items-center rounded-full border border-gray-200 bg-white/90 p-1 shadow-sm dark:bg-gray-800/90"
@@ -4086,6 +4110,7 @@ const PlotWrapper: React.FC<Props> = ({
                 {statusLabel[displayStatus]}
               </span>
             </div>
+            {dateBadge}
 
             <PlotComponent
               plotJson={displayedPlotJson}

@@ -33,6 +33,10 @@ import { saveTextFile } from "../utils/saveTextFile";
 import Tooltip from "./Tooltip";
 import Segmented from "./Segmented";
 import { localUtcOffset } from "../utils/explorerTime";
+import { DATE_FORMATS, formatMeasurementDate } from "../utils/measurementDate";
+
+// The Unix epoch, shown in each date format as an example.
+const DATE_EXAMPLE = "1970-01-01T00:00:00Z";
 import UpdatesPanel from "./UpdatesPanel";
 import FilterListSettings from "./FilterListSettings";
 import LogBundlePanel from "./LogBundlePanel";
@@ -118,6 +122,13 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     keywords: "utc local time zone timestamp date clock",
   },
   {
+    id: "explorer-seconds",
+    sectionId: "explorer",
+    sectionLabel: "Explorer",
+    label: "Show seconds",
+    keywords: "time timestamp date clock",
+  },
+  {
     id: "auto-add",
     sectionId: "live",
     sectionLabel: "Live",
@@ -165,6 +176,27 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     sectionLabel: "Plots",
     label: "Color Histogram on a log scale",
     keywords: "color range histogram counts log",
+  },
+  {
+    id: "show-date",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Show the measurement date",
+    keywords: "time timestamp started",
+  },
+  {
+    id: "date-format",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Date format",
+    keywords: "time timestamp basket day month year",
+  },
+  {
+    id: "date-seconds",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Show seconds in the date",
+    keywords: "time timestamp",
   },
   {
     id: "closed-plots",
@@ -827,6 +859,47 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
               />
             </Field>
 
+            <GroupHeading title="Date" />
+            <Field
+              label="Show the measurement date"
+              description="Show when each plot's measurement started, in its bottom-left corner."
+              inline
+            >
+              <Toggle
+                label="Show the measurement date"
+                checked={settings.plots.showDate}
+                onChange={(on) => update(["plots", "showDate"], on)}
+              />
+            </Field>
+            <Field
+              label="Date format"
+              description="How dates are written on plots and in the Basket's details."
+            >
+              <select
+                aria-label="Date format"
+                value={settings.plots.dateFormat}
+                onChange={(e) => update(["plots", "dateFormat"], e.target.value)}
+                className="rounded border border-gray-300 p-1.5 text-sm"
+              >
+                {DATE_FORMATS.map((format) => (
+                  <option key={format} value={format}>
+                    {formatMeasurementDate(DATE_EXAMPLE, format)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Show seconds in the date"
+              description="Include seconds in the date on each plot."
+              inline
+            >
+              <Toggle
+                label="Show seconds in the date"
+                checked={settings.plots.dateSeconds}
+                onChange={(on) => update(["plots", "dateSeconds"], on)}
+              />
+            </Field>
+
             <GroupHeading title="LineCut" />
             <Field
               label="Default LineCut direction"
@@ -924,6 +997,17 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
                   { value: "local", label: `Local time (${localUtcOffset()})` },
                 ]}
                 onChange={(timeZone) => update(["explorer", "timeZone"], timeZone)}
+              />
+            </Field>
+            <Field
+              label="Show seconds"
+              description="Include seconds in the times beside each measurement."
+              inline
+            >
+              <Toggle
+                label="Show seconds in Explorer times"
+                checked={settings.explorer.showSeconds}
+                onChange={(on) => update(["explorer", "showSeconds"], on)}
               />
             </Field>
           </>

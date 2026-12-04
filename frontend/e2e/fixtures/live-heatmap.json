@@ -449,9 +449,11 @@
           "x": 1.02,
           "xanchor": "left",
           "xref": "paper",
-          "y": 0.88,
+          "xshift": 6.75,
+          "y": 0.84,
           "yanchor": "bottom",
-          "yref": "paper"
+          "yref": "paper",
+          "yshift": -8
         }
       ],
       "meta": {
@@ -1099,9 +1101,11 @@
           "x": 1.02,
           "xanchor": "left",
           "xref": "paper",
-          "y": 0.88,
+          "xshift": 6.75,
+          "y": 0.84,
           "yanchor": "bottom",
-          "yref": "paper"
+          "yref": "paper",
+          "yshift": -8
         }
       ],
       "meta": {
@@ -1749,9 +1753,11 @@
           "x": 1.02,
           "xanchor": "left",
           "xref": "paper",
-          "y": 0.88,
+          "xshift": 6.75,
+          "y": 0.84,
           "yanchor": "bottom",
-          "yref": "paper"
+          "yref": "paper",
+          "yshift": -8
         }
       ],
       "meta": {

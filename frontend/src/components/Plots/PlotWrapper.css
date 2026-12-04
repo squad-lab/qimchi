@@ -164,9 +164,9 @@
 }
 
 /* Only the plot box is squared. `> div` alone also matches the absolutely
-   positioned Live/Completed badge, which then inherits height:100% and the
+   positioned Live/Completed and date badges, which then inherit height:100% and the
    1:1 ratio and covers the plot as a giant square. */
-.plot-content .square-mode > div:not(.plot-status-badge) {
+.plot-content .square-mode > div:not(.plot-status-badge, .plot-date-badge) {
   /* Prefer the current height to determine the square size. Set height:100% and use aspect-ratio
      so width will be computed from height. Cap by max-width to avoid overflowing narrow containers. */
   height: 100%;
@@ -178,13 +178,13 @@
 }
 
 /* Ensure the PlotComponent root div fills the square box */
-.plot-content .square-mode > div:not(.plot-status-badge) > div {
+.plot-content .square-mode > div:not(.plot-status-badge, .plot-date-badge) > div {
   width: 100% !important;
   height: 100% !important;
 }
 
 /* When maximized, prevent page-level scrollbars from interfering */
-.fixed .plot-content .square-mode > div:not(.plot-status-badge) {
+.fixed .plot-content .square-mode > div:not(.plot-status-badge, .plot-date-badge) {
   max-height: calc(100vh - 120px);
 }
 
