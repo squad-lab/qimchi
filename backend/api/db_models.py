@@ -198,7 +198,7 @@ class DatasetScanCache(SQLModel, table=True):
     datatree_nodes: str | None = None
     # The file key (``file:<hash>``), or ``live:<id>`` for a live measurement,
     # plus the fingerprint used to read the key.
-    file_key: str | None = None
+    file_key: str | None = Field(default=None, index=True)
     key_fingerprint: str | None = None
     updated_at: datetime = Field(default_factory=_utcnow)
 
