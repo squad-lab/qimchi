@@ -13,6 +13,12 @@ describe("explorer times", () => {
     expect(formatExplorerTime(local, "local")).toBe("2026-03-29 00:30");
   });
 
+  it("can show seconds", () => {
+    expect(formatExplorerTime(new Date("2026-03-28T23:30:07Z"), "utc", true)).toBe(
+      "2026-03-28 23:30:07",
+    );
+  });
+
   it("shows nothing for a missing or invalid time", () => {
     expect(formatExplorerTime(undefined, "utc")).toBe("");
     expect(formatExplorerTime(new Date("not a date"), "local")).toBe("");
@@ -25,7 +31,7 @@ describe("explorer times", () => {
 
   it("gives both readings in the tooltip", () => {
     const tooltip = explorerTimeTooltip(started) ?? "";
-    expect(tooltip.split("\n")[0]).toBe("2026-03-28 23:30 UTC");
+    expect(tooltip.split("\n")[0]).toBe("2026-03-28 23:30:00 UTC");
     expect(tooltip).toContain("local time (UTC");
   });
 });

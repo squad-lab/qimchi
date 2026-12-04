@@ -12,7 +12,11 @@ export const localUtcOffset = (at: Date = new Date()): string => {
 
 // Use a fixed-width, locale-independent timestamp so Explorer rows remain easy
 // to compare and month names cannot be truncated.
-export const formatExplorerTime = (timestamp: Date | undefined, zone: ExplorerTimeZone): string => {
+export const formatExplorerTime = (
+  timestamp: Date | undefined,
+  zone: ExplorerTimeZone,
+  seconds = false,
+): string => {
   if (!timestamp || Number.isNaN(timestamp.getTime())) return "";
   const utc = zone === "utc";
   const date = [
@@ -22,14 +26,17 @@ export const formatExplorerTime = (timestamp: Date | undefined, zone: ExplorerTi
   ].join("-");
   const hours = utc ? timestamp.getUTCHours() : timestamp.getHours();
   const minutes = utc ? timestamp.getUTCMinutes() : timestamp.getMinutes();
-  return `${date} ${pad(hours)}:${pad(minutes)}`;
+  const time = `${pad(hours)}:${pad(minutes)}`;
+  if (!seconds) return `${date} ${time}`;
+  const secs = utc ? timestamp.getUTCSeconds() : timestamp.getSeconds();
+  return `${date} ${time}:${pad(secs)}`;
 };
 
 /** Format both UTC and local time for the Explorer tooltip. */
 export const explorerTimeTooltip = (timestamp: Date | undefined): string | undefined => {
   if (!timestamp || Number.isNaN(timestamp.getTime())) return undefined;
   return [
-    `${formatExplorerTime(timestamp, "utc")} UTC`,
-    `${formatExplorerTime(timestamp, "local")} local time (${localUtcOffset(timestamp)})`,
+    `${formatExplorerTime(timestamp, "utc", true)} UTC`,
+    `${formatExplorerTime(timestamp, "local", true)} local time (${localUtcOffset(timestamp)})`,
   ].join("\n");
 };
