@@ -22,7 +22,7 @@ This repository contains a unified FastAPI application that serves a React-based
 - **Plot titles and exports:** titles identify measurements; QCoDeS image filenames include run numbers.
 - **Faster interaction:** plotting no longer waits behind downloads, exports or live-registry checks, and hover labels retain enough precision to distinguish nearby values.
 
-Everything in this release is listed in the [changelog](CHANGELOG.md#v073---unreleased).
+Everything in this release is listed in the [changelog](CHANGELOG.md#v073---2026-12-05).
 
 ---
 
@@ -525,7 +525,7 @@ Please cite Qimchi when using it in your work:
   author       = {Shivottam, Jyotirmaya and Anupam, Spandan and Mourik, Vincent},
   title        = {Qimchi: Live plotting for quantum measurements},
   year         = {2026},
-  note         = {Version 0.7.2, software},
+  note         = {Version 0.7.3, software},
   publisher    = {Zenodo},
   doi          = {10.5281/zenodo.23537382},
   url          = {https://doi.org/10.5281/zenodo.23537382}
