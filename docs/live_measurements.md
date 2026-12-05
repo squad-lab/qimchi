@@ -1,6 +1,6 @@
 # Plotting live measurements
 
-Qimchi can plot a measurement while it is still running: your script shares the dataset as it fills, and Qimchi redraws its plots automatically. When the measurement ends, Qimchi switches to the saved file without interrupting the plots.
+Qimchi can plot a measurement while it is still running. Your script shares the dataset as it fills, and Qimchi redraws its plots automatically. When the measurement ends, Qimchi switches to the saved file without interrupting the plots.
 
 Share the data through the [Qimchi-Connect](https://gitlab.com/squad-lab/qimchi-connect) Python package.
 
@@ -70,7 +70,7 @@ with live_measurement(
         dataset.to_zarr(path, mode="w")
 ```
 
-Run the script with Qimchi open. The measurement appears under **Live** on Qimchi's sidebar and is added to the Basket automatically. Its heat map fills in row by row.
+Run the script with Qimchi open. The measurement appears under **Live** on Qimchi's sidebar and is added to the Basket. Its heat map fills in row by row.
 
 The `live_measurement` arguments are:
 
@@ -84,15 +84,15 @@ The dataset is an ordinary Xarray Dataset. The labels, units, and attributes des
 
 ## What you see in Qimchi
 
-- **The Live pane** on the sidebar lists currently running measurements. Add one to the Basket as you would a file. **Hide from Live Measurements** removes a run from the list without stopping it.
+- **The Live pane** on the sidebar lists currently running measurements. Add one to the Basket as you would a file. **Hide from Live Measurements** removes a run from the list without stopping the measurement.
 - **New live measurements are added to the Basket automatically.** You can turn this off under Settings > Live.
 - **Plots refresh automatically**, as often as every 300 ms when Qimchi is not busy. Settings > Live controls the minimum interval.
 - **LineCut can follow the newest line** of a live heat map, so you can watch each line as it is measured.
-- **Show only live and pinned plots** on the Viewer's ribbon hides every other plot until you select it again.
+- **Show only live and pinned plots** on the Viewer's ribbon hides every other plot without removing it. Select it again to show them all.
 
 ## QCoDeS
 
-A QCoDeS database cannot be read safely from another thread while the measurement writes to it, so a plain `snapshot` function cannot read the run. `QCoDeSSnapshotProvider` handles this automatically. Pass results through it:
+A QCoDeS database cannot be read safely from another thread while a run writes to it, so a plain `snapshot` function cannot read the live run. Qimchi-Connect's `QCoDeSSnapshotProvider` handles this for you. Pass your results through it:
 
 ```python
 from qimchi_connect import QCoDeSSnapshotProvider, live_measurement
@@ -109,7 +109,7 @@ with meas.run() as datasaver:
 
 ## Quantify
 
-For Quantify, `QuantifySnapshotProvider` reads the data file that `MeasurementControl` writes for the run. It needs the run's TUID. Install it with:
+For Quantify, `QuantifySnapshotProvider` reads the data file that `MeasurementControl` writes for the run. It needs the run's TUID and the `quantify` extra:
 
 ```console
 pip install "qimchi-connect[quantify]"
@@ -117,7 +117,7 @@ pip install "qimchi-connect[quantify]"
 
 Quantify creates the TUID inside `MC.run()`, so initialize the provider from a second thread after the TUID becomes available. See the [Quantify example](https://gitlab.com/squad-lab/qimchi-connect/-/blob/main/examples/quantify_measurement.py).
 
-## Measurements that change earlier points
+## Changing earlier points
 
 Qimchi normally fetches only the rows added since its last request, which keeps large measurements fast. If your measurement changes existing points, for example by averaging repeated sweeps into the same rows, set `append_only=False` so Qimchi fetches the full dataset each time:
 
@@ -126,9 +126,9 @@ with live_measurement("averaged-sweep-3", snapshot, append_only=False):
     run_measurement()
 ```
 
-## If the measurement doesn't appear
+## Troubleshooting
 
-- **Run your script and Qimchi on the same computer, as the same user.** Qimchi finds live measurements through a small file in `~/.qimchi`, which both use. If you have set `QIMCHI_HOME`, set it to the same folder for both.
+- **Run your script and Qimchi on the same computer, as the same user.** Qimchi finds live measurements through a small database in `~/.qimchi`. If you have set `QIMCHI_HOME`, set it to the same folder for both.
 - **Check the Live pane.** A measurement there may be missing from the Basket because automatic adding is disabled under Settings > Live, or because the Basket is full.
 - **Check that `snapshot` returns a dataset.** If it raises an error, Qimchi-Connect logs it in your script's output.
 
@@ -137,8 +137,6 @@ Measurements left open when a script is killed are removed automatically once th
 ```console
 qimchi-connect cleanup
 ```
-
----
 
 ## More
 
