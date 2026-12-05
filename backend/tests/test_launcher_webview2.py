@@ -654,7 +654,7 @@ def test_the_debug_log_keeps_three_rolls(launcher, tmp_path, monkeypatch):
     assert "generation 4" in (tmp_path / "qimchi_debug.log.1").read_text("utf-8")
 
 
-def test_uvicorn_logs_without_its_own_time_or_colours(launcher):
+def test_uvicorn_logs_without_its_own_time_or_colors(launcher):
     config = launcher._uvicorn_log_config()
     for formatter in config["formatters"].values():
         assert "asctime" not in formatter["fmt"]
@@ -713,3 +713,16 @@ def test_linux_uses_the_system_gtk_and_typelibs(launcher):
     ]
     assert not any(name in environ for name in launcher._BUNDLED_GTK_ENV)
     assert environ["HOME"] == "/home/user"
+
+
+def test_second_qimchi_instance_uses_a_different_port(launcher):
+    first = launcher._bind_server_socket(0)
+    try:
+        taken = first.getsockname()[1]
+        second = launcher._bind_server_socket(taken)
+        try:
+            assert second.getsockname()[1] not in (0, taken)
+        finally:
+            second.close()
+    finally:
+        first.close()

@@ -26,6 +26,7 @@ import {
   Tag as TagIcon,
   Settings as SettingsIcon,
   Grid3x3,
+  ListTree,
   Compass,
   AlertTriangle,
 } from "lucide-react";
@@ -89,7 +90,8 @@ const ExplorerHelp = memo(() => (
             <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
             <span>
               The modified date appears when Explorer is wide enough, either in expanded view or
-              after you widen the sidebar
+              after you widen the sidebar. Times are in UTC unless you choose local time in
+              Settings, where you can also show seconds; hover over one to see both
             </span>
           </li>
         </ul>
@@ -133,13 +135,22 @@ const ExplorerHelp = memo(() => (
           <span className="text-xs font-semibold">MATLAB (.mat)</span>
         </div>
         <div className="flex items-center gap-2 p-2 bg-fuchsia-50/50 rounded-lg border border-fuchsia-100">
-          <FileArchive size={16} className="text-fuchsia-600" />
+          <ListTree size={16} className="text-fuchsia-600" />
           <span className="text-xs font-semibold">xarray DataTree</span>
         </div>
       </div>
       <p className="text-xs text-gray-500">
         Qimchi recognises Quantify runs inside HDF5 datasets. They can also be streamed live with
-        Qimchi-Connect. DataTree nodes can be browsed inside Zarr, NetCDF, and HDF5 containers.
+        Qimchi-Connect. Zarr, NetCDF and HDF5 files that keep their data in several groups (xarray
+        DataTrees) get this icon and open like folders, with one entry per group. A file with a
+        single group is listed as one measurement.
+      </p>
+      <p className="text-xs text-gray-500 mt-2">
+        QCoDeS databases open as folders, with runs grouped by their UTC start date and shown with
+        the time they started. Repeated sweeps can gain a{" "}
+        <span className="font-mono">repetition</span> axis; evenly stepped values recorded against
+        time can serve as plot axes. Downloaded runs and date groups are saved as NetCDF files, one
+        per run; downloading the database itself saves the whole database.
       </p>
     </div>
 
@@ -171,13 +182,15 @@ const ExplorerHelp = memo(() => (
         Hearts, Trash &amp; Tags
       </h4>
       <p className="text-gray-600">
-        Mark measurements so they are easy to find later. Hearts, trash status and tags are stored
-        in your Qimchi library and stay with a measurement if its file is renamed or moved.
+        Mark measurements so they are easy to find later. Hearts, trash status, and tags are stored
+        in your Qimchi library and stay with a measurement if its file is renamed, moved, or
+        rewritten in place. Qimchi identifies measurements by their contents rather than their
+        paths.
       </p>
       <ul className="space-y-2 text-gray-600">
         <li className="flex gap-2 leading-relaxed">
           <Heart size={14} className="shrink-0 mt-1 text-red-500" />
-          <span>Use the heart on a row to mark a measurement as a favourite</span>
+          <span>Use the heart on a row to mark a measurement as a favorite</span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <Trash2 size={14} className="shrink-0 mt-1 text-blue-500" />
@@ -185,7 +198,15 @@ const ExplorerHelp = memo(() => (
         </li>
         <li className="flex gap-2 leading-relaxed">
           <TagIcon size={14} className="shrink-0 mt-1 text-indigo-500" />
-          <span>Add one or more tags to organise a measurement</span>
+          <span>Add one or more tags to organize a measurement</span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Choose a tag color from the tag menu using the color picker or a hex code. A measurement
+            with one tag uses that color for its icon; one with several tags uses a gray double-tag
+            icon. The wide Explorer lists each measurement&apos;s tags beside its name
+          </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
@@ -200,6 +221,13 @@ const ExplorerHelp = memo(() => (
             Folders can be hearted, trashed and tagged too, and everything inside a folder counts as
             marked when you filter. Unlike a measurement, a folder loses its marks if you rename or
             move it
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            QCoDeS databases and date groups support folder marks that also apply to their runs. A
+            database keeps its marks when its file is renamed or moved
           </span>
         </li>
       </ul>
@@ -307,8 +335,8 @@ const ExplorerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            When exactly one dataset is in the Basket, use the ↑/↓ arrow buttons to cycle through
-            datasets in the current view
+            When exactly one dataset is in the Basket, use the ↑/↓ arrow buttons, or Alt+↑ and
+            Alt+↓, to cycle through datasets in the current view
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -405,11 +433,24 @@ const BasketHelp = memo(() => (
       <ul className="space-y-2 text-gray-600">
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
-          <span>Click a card to select it as the active plotting dataset</span>
+          <span>
+            Click a card to select its measurement for plotting. Adding measurements to Basket
+            always selects the one added last
+          </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
-          <span>Use Ctrl/Cmd+Click to select multiple datasets for composite plots</span>
+          <span>
+            Use card checkboxes or Ctrl/Cmd+Click to select multiple measurements. Shift+Click
+            selects a range
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            With a card focused, use arrow keys to move the selection or Shift+Arrow to extend it.
+            See Shortcuts for more
+          </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
@@ -525,12 +566,36 @@ const MetadataHelp = memo(() => (
         <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-sm">
           <h4 className="font-semibold text-gray-800 mb-1 flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+            QCoDeS Runs
+          </h4>
+          <p className="text-xs leading-relaxed">
+            Run Information lists the experiment, sample, name and record count. QCoDeS Metadata
+            contains the GUID, start time and station snapshot.
+          </p>
+        </div>
+
+        <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-sm">
+          <h4 className="font-semibold text-gray-800 mb-1 flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+            Elicit Measurements
+          </h4>
+          <p className="text-xs leading-relaxed">
+            Measurement shows the name, save date, and duration. Gates lists each gate&apos;s
+            voltage when the file was saved. Code contains the notebook cell that ran the
+            measurement; Instruments and Pulse Program describe the setup. Point times are shown as
+            seconds since the first point.
+          </p>
+        </div>
+
+        <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-sm">
+          <h4 className="font-semibold text-gray-800 mb-1 flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
             Pinned Parameters
           </h4>
           <p className="text-xs leading-relaxed">
-            In a Qanary Parameters Snapshot, hover over a parameter and click its pin. Pinned values
-            appear in a movable window and update when you use Next or Prev. Unpin them there or in
-            Metadata.
+            In a Qanary Parameters Snapshot or Elicit&apos;s Gates, hover over a parameter and click
+            its pin. Pinned values appear in a movable window and update when you use Next or Prev.
+            Unpin them there or in Metadata.
           </p>
         </div>
 
@@ -567,13 +632,20 @@ const ComposerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            <strong>LinePlot:</strong> one X field and one or more dependent Y fields
+            <strong>LinePlot:</strong> one or more X fields and one or more Y fields
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            <strong>HeatMap:</strong> one X field, one Y field and one or more dependent Z fields
+            <strong>HeatMap:</strong> one or more X, Y and Z fields
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Qimchi draws each field combination for every selected measurement. It asks before
+            drawing more than 30 plots, including from a plot setup
           </span>
         </li>
       </ul>
@@ -608,6 +680,20 @@ const ComposerHelp = memo(() => (
             axis
           </span>
         </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Independent coordinates can be LinePlot Y or HeatMap Z values when they vary along the
+            selected axes
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Dimensions without coordinates appear as independents and use zero-based positions on
+            plots
+          </span>
+        </li>
       </ul>
     </div>
 
@@ -621,6 +707,10 @@ const ComposerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>Double-click a chip to fill the next available axis (X → Y → Z)</span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>Drag a chip between Composer axes to move it</span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
@@ -691,8 +781,24 @@ const ViewerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
+            Plot titles identify their measurements. Qanary shows an experiment and short ID; QCoDeS
+            shows a run number and name; Quantify shows a name and TUID. Other files show their
+            names. Source details appear below. A long title wraps onto a second line and is
+            shortened in the middle only if two lines are not enough
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            The date in the bottom-left corner shows when the measurement started. In Settings &gt;
+            Plots, you can choose its format, hide seconds, or hide the date
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
             Axis titles show units with an engineering prefix suited to the visible range, such as
-            mV instead of 0.001 V
+            mV instead of 0.001 V. Log axes label their ticks as powers of ten.
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -706,7 +812,7 @@ const ViewerHelp = memo(() => (
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
             When a filter changes a heat map&apos;s values, such as a derivative, its hover label
-            shows the new quantity and unit, matching the colour bar
+            shows the new quantity and unit, matching the color bar
           </span>
         </li>
       </ul>
@@ -723,8 +829,67 @@ const ViewerHelp = memo(() => (
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
             <strong>Filters (F):</strong> Apply differentiation, smoothing, background correction
-            and other processing. Filters that require an ordered sweep are unavailable when X
-            contains measured data; hover over one to see why
+            and other processing. Press F again to close the panel. Filters that require an ordered
+            sweep are unavailable when X contains measured data; hover over one to see the reason
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            The Viewer has one shared Filters panel and one shared Appearance panel. Each follows
+            the selected plot. Select another plot directly or from the list in the panel title to
+            move the panel there. If that plot closes, the panel moves to the first remaining plot
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>FFT:</strong> Shows the amplitude at each frequency in a LinePlot or along X, Y,
+            or both axes of a HeatMap. This can reveal periodic oscillations in a gate or field
+            sweep. A sine with amplitude 2 produces a peak of height 2. The Hann window reduces
+            spectral leakage; choose None for exact amplitudes when the sweep contains a whole
+            number of periods
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Butterworth:</strong> Smooths a LinePlot or a HeatMap along X, Y, or both axes.
+            Fast changes keeps only the high-frequency part. Filtering runs forward and backward, so
+            features do not shift. The cutoff is a fraction of the highest frequency supported by
+            the sample spacing; a sine at the cutoff is reduced by half
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Sobel Edges:</strong> Highlights transitions as the change per grid step along
+            X, Y, or both axes
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Find Lines:</strong> Draws the strongest straight lines in a HeatMap and reports
+            their slopes in the axis units, or displays the Radon transform itself. It detects thin
+            lines rather than step edges. For a raw-current map, apply Sobel Edges or a derivative
+            first
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Line Direction:</strong> Shows the local orientation of lines and reports the
+            dominant slope. When X and Y use compatible units, angles are calculated in data
+            coordinates; otherwise, they are calculated as displayed on a square plot. Line strength
+            ranges from 0 for no clear direction to 1 for a well-defined line
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            LineCut is not available on an FFT or on the Radon transform, because their axes are no
+            longer the measurement&apos;s
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -733,6 +898,15 @@ const ViewerHelp = memo(() => (
             Filters run in the order you applied them, shown in the Filters panel&apos;s Applied
             section. Drag a filter there, or use its arrows, to change the order, and the plot is
             redrawn with the new order
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Settings &gt; Filters controls which filters appear and in what order, separately for
+            HeatMaps and LinePlots. The button at the end of the Filters panel opens this setting
+            and reports how many filters are hidden. A hidden filter remains available on any plot
+            already using it
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -758,9 +932,21 @@ const ViewerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            <strong>Sliders:</strong> When a plotted variable varies over more dimensions than the
-            plot shows, Filters has a slider for each of the others. Dimensions labelled with text
-            step through their labels
+            <strong>Sliders:</strong> When a variable has dimensions that are not plotted, Filters
+            shows a slider for each one. Text-labelled dimensions step through their labels. A
+            slider can select one value or reduce the dimension by its mean or sample standard
+            deviation, for example to average repeated sweeps. The axis title describes the result,
+            such as &ldquo;Current, mean over repetition&rdquo;. Slider values show SI prefixes and
+            units, such as &ldquo;-54 µV&rdquo;
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Normalize:</strong> Divide by the largest magnitude, or choose Z-score to
+            subtract the mean and divide by the standard deviation. On a heat map, either method can
+            apply to the whole map or separately to each row or column. The result has no unit, so
+            the axis title uses &ldquo;normalized&rdquo; or &ldquo;z-score&rdquo;
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -773,7 +959,23 @@ const ViewerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
-            <strong>Appearance (A):</strong> Change the colorscale, labels, ranges and title
+            <strong>Appearance (A):</strong> Change the colorscale, labels, ranges and title. Press
+            A again to close the panel
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Axis ticks can be Fewer, Normal or More round numbers, or, for one plot, a fixed step
+            from a chosen start, for example every 0.05 V. Minor ticks divide each major step.
+            Colors left at their defaults follow the light or dark theme
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            Color Range in Appearance will be removed in a future version. Use the Color Histogram
+            (Z) instead, which sets the same range
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -793,6 +995,18 @@ const ViewerHelp = memo(() => (
           <span>
             <strong>Background correction (B):</strong> Open it from Filters, or press B to toggle
             its interactive overlay
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
+            <strong>Color Histogram (Z):</strong> Shows the distribution of HeatMap values beside
+            the color scale. Drag either handle to change one end of the range, or drag the band to
+            move both. Click a displayed value to enter it directly. Double-click or select Full to
+            restore the full range; Clip excludes the lowest and highest 1% of points. Grey bars
+            fall outside the selected range. Lock preserves the selected values when live data or a
+            new measurement changes the data range. The histogram uses the same Color Range setting
+            as the Appearance panel, so exports and saved plot setups retain it
           </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
@@ -951,6 +1165,16 @@ const ViewerHelp = memo(() => (
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
           <span>
+            Save the config of shown plots as a named setup in the library or a file. Setups keep
+            variables, filters, sliders, appearance and width, but no reference to the measurement
+            paths. Loading applies them to selected Basket measurements and skips incompatible
+            plots. Library setups can be renamed, deleted or exported. When one Composer selection
+            can reproduce the plots, it is restored too!
+          </span>
+        </li>
+        <li className="flex gap-2 leading-relaxed">
+          <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
+          <span>
             Closed a plot by mistake? Press Ctrl+Z (Cmd+Z on a Mac), or Undo in the message that
             appears, to bring it back where it was, with its filters, settings and width. After
             Clear All Plots, one Ctrl+Z brings them all back. The Recently closed button in the
@@ -972,7 +1196,8 @@ const NotesHelp = memo(() => (
       </h3>
       <p className="text-gray-600 mb-3">
         Write Markdown notes for any supported dataset, including QCoDeS runs. Notes are stored in
-        Qimchi&apos;s local library.
+        Qimchi&apos;s local library. Each measurement has its own note, which stays with it when its
+        file is renamed or moved.
       </p>
     </div>
 
@@ -1062,11 +1287,12 @@ const SettingsHelp = memo(() => (
           <strong>Plots</strong>: choose which plots are created for a new measurement, whether
           custom plots are recreated, how wide plots are and whether they use a square aspect ratio,
           which direction LineCut starts in, how far Shift with an arrow key moves a LineCut marker,
-          and how many closed plots to keep
+          and how many closed plots to keep. The Date section controls whether plots show when their
+          measurement started and which format plots and the Basket use
         </li>
         <li>
-          <strong>Explorer</strong>, <strong>Live</strong> and <strong>Export</strong>: set the sort
-          order, automatic Basket additions and exported image formats
+          <strong>Explorer</strong>, <strong>Live</strong> and <strong>Export</strong>: set Explorer
+          sorting and time display, automatic Basket additions, and exported image formats
         </li>
         <li>
           <strong>Updates</strong> (desktop app): check for updates, include preview releases and
@@ -1159,7 +1385,10 @@ const DesktopHelp = memo(() => (
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
-          <span>Qimchi also writes the individual PNG and SVG files beside the dataset</span>
+          <span>
+            Qimchi also saves individual PNG and SVG files beside the dataset. QCoDeS filenames
+            include the run number
+          </span>
         </li>
         <li className="flex gap-2 leading-relaxed">
           <ChevronRight size={14} className="shrink-0 mt-1 text-blue-500" />
@@ -1353,6 +1582,7 @@ const KeyboardHelp = memo(() => (
           ["Ctrl+Z", "Reopen the last closed plot(s)"],
           ["Alt+Shift+H", "Heart selected datasets (Explorer)"],
           ["Alt+Shift+T", "Trash selected datasets (Explorer)"],
+          ["Alt+↑ / ↓", "Previous or next dataset (one dataset in the Basket)"],
           ["Alt+1", "Open Explorer pane"],
           ["Alt+2", "Open Metadata pane"],
           ["Alt+3", "Open Notes pane"],
@@ -1374,6 +1604,30 @@ const KeyboardHelp = memo(() => (
       </div>
     </div>
 
+    {/* Basket */}
+    <div>
+      <h4 className="font-medium text-gray-800 mb-2">
+        Basket <span className="font-normal text-gray-500 text-xs">(when a card has focus)</span>
+      </h4>
+      <div className="grid grid-cols-1 @min-[460px]/panel:grid-cols-2 @min-[860px]/panel:grid-cols-4 gap-x-4 gap-y-1.5">
+        {[
+          ["← / →", "Select the previous or next measurement"],
+          ["Shift+← / →", "Extend the selection"],
+          ["Home / End", "Select the first or last measurement"],
+          ["Ctrl/Cmd+← / →", "Move focus without changing the selection"],
+          ["Space", "Toggle the focused measurement"],
+          ["Ctrl/Cmd+A", "Select all measurements"],
+        ].map(([key, desc]) => (
+          <div key={key} className="contents">
+            <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-800 text-xs self-start">
+              {key}
+            </span>
+            <span className="text-gray-600 text-xs self-center">{desc}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+
     {/* Selected Plot */}
     <div>
       <h4 className="font-medium text-gray-800 mb-2">
@@ -1383,12 +1637,13 @@ const KeyboardHelp = memo(() => (
       <div className="grid grid-cols-1 @min-[460px]/panel:grid-cols-2 @min-[860px]/panel:grid-cols-4 gap-x-4 gap-y-1.5">
         {[
           ["1–9", "Select plot by index"],
-          ["F", "Open Filters modal"],
-          ["A", "Open Appearance modal"],
+          ["F", "Open or close the Filters panel"],
+          ["A", "Open or close the Appearance panel"],
           ["M", "Maximize / restore plot"],
           ["B", "Toggle BG Correction"],
           ["S", "Swap X/Y axes"],
           ["Shift+X", "Enter LineCut mode (HeatMap)"],
+          ["Z", "Show or hide the color histogram (HeatMap)"],
           ["X / Y / O", "Cut horizontally, vertically or obliquely (in LineCut)"],
           ["Right-click", "Lock or unlock the cut (in LineCut)"],
           ["R", "Reset plot data, filters, appearance and zoom"],

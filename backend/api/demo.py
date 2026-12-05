@@ -35,7 +35,7 @@ LOGO_FILE = "qimchi_logo.nc"
 REVEAL_FILE = "measurement2.nc"
 _OLD_FILES = ["whos_that_qubit.nc"]
 
-LIVE_ROW_INTERVAL = 0.12  # Produces the full live logo in about 20 seconds.
+LIVE_ROW_INTERVAL = 0.18  # Produces the full live logo in about 30 seconds.
 
 _DEMO_ATTRS = {
     "Sample Name": "Qimchi demo",
@@ -208,7 +208,7 @@ def reveal_dataset(size: int = 48) -> xr.Dataset:
         np.floor((angle + np.pi) / (np.pi / 8)) % 2 == 0, _RAY_DARK, _RAY_LIGHT
     )
 
-    colours = {
+    colors = {
         1: _OUTLINE,
         2: _DARK_LEAF,
         3: _LIGHT_LEAF,
@@ -217,7 +217,7 @@ def reveal_dataset(size: int = 48) -> xr.Dataset:
         6: _OUTLINE,
     }
     revealed = rays.copy()
-    for code, level in colours.items():
+    for code, level in colors.items():
         revealed[parts == code] = level
     # Per-image color scaling keeps the rays bright behind the dark silhouette.
     silhouette = np.where(parts > 0, _OUTLINE, rays)

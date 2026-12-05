@@ -49,7 +49,11 @@ export async function mockLiveHeatmapApi(page: Page) {
       });
     } else if (path === "/load-attrs/") {
       await route.fulfill({
-        json: { independents: ["frequency", "voltage"], dependents: ["current"] },
+        json: {
+          Timestamp: "2026-09-16T09:00:05",
+          independents: ["frequency", "voltage"],
+          dependents: ["current"],
+        },
       });
     } else if (path === "/load-meta/") {
       await route.fulfill({ json: {} });

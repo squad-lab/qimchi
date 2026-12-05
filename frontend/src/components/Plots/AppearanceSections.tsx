@@ -18,6 +18,7 @@ import {
   ChartNoAxesCombined,
   Hourglass,
   Info,
+  TriangleAlert,
   AlertTriangle,
 } from "lucide-react";
 import plotlyColorscales from "./plotly_colorscales_plotlyjs.json";
@@ -28,7 +29,9 @@ import { IconDropdown, LogChartIcon } from "./UtilComponents";
 import DualThumbSlider from "./DualThumbSlider";
 import ColorscalePicker, { type ColorscaleCategory } from "./ColorscalePicker";
 import Tooltip from "../Tooltip";
+import Segmented from "../Segmented";
 import { engineeringFormatter } from "../../utils/engineeringFormat";
+import { unlockedRange } from "../../utils/colorHistogram";
 
 // The controls for each part of a plot's appearance. The per-plot Appearance
 // panel shows them as tabs; Settings shows them as the defaults for new plots.
@@ -522,7 +525,7 @@ export const LineStyleSection: React.FC<SectionProps> = ({ settings, updateSetti
 );
 
 interface ColormapSectionProps extends SectionProps {
-  /** The plot the colour range is relative to; omitted for defaults. */
+  /** The plot the color range is relative to; omitted for defaults. */
   plotJson?: any;
   showColorRange?: boolean;
   /** Preview a color scale; null clears the preview. */
@@ -593,21 +596,39 @@ export const ColormapSection: React.FC<ColormapSectionProps> = ({
           <div className="flex items-center justify-between mb-1.5 h-7">
             <label className="block text-sm font-medium text-gray-700">Color Range</label>
             <div className="flex items-center gap-1">
-              {settings.hmap?.rangecolor &&
-                (settings.hmap.rangecolor[0] !== 0 || settings.hmap.rangecolor[1] !== 100) && (
-                  <Tooltip content="Reset to automatic range">
-                    <button
-                      onClick={() => updateSetting(["hmap", "rangecolor"], null)}
-                      className="p-1 rounded text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                      aria-label="Reset color range"
-                    >
-                      <RotateCcw size={16} />
-                    </button>
-                  </Tooltip>
-                )}
-              <Tooltip content="Percentage of the data range (0% = data min, 100% = data max)">
-                <span className="inline-flex items-center gap-1 text-xs text-gray-600">
+              {(settings.hmap?.rangevalues ||
+                (settings.hmap?.rangecolor &&
+                  (settings.hmap.rangecolor[0] !== 0 || settings.hmap.rangecolor[1] !== 100))) && (
+                <Tooltip content="Reset to automatic range" className="flex">
+                  <button
+                    onClick={() =>
+                      updateSetting(["hmap"], {
+                        ...settings.hmap,
+                        rangecolor: null,
+                        rangevalues: null,
+                      })
+                    }
+                    className="qimchi-dark-hover-plain flex items-center rounded p-1 text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700"
+                    aria-label="Reset color range"
+                  >
+                    <RotateCcw size={16} />
+                  </button>
+                </Tooltip>
+              )}
+              <Tooltip
+                className="flex"
+                content="Percentage of the data range (0% = data min, 100% = data max)."
+              >
+                <span className="flex items-center p-1">
                   <Info size={16} className="text-blue-500" />
+                </span>
+              </Tooltip>
+              <Tooltip
+                className="flex"
+                content="Color Range will be removed in a future version. Use the plot's Color histogram (Z) instead."
+              >
+                <span className="flex items-center p-1" aria-label="Color Range will be removed">
+                  <TriangleAlert size={16} className="text-amber-500" />
                 </span>
               </Tooltip>
             </div>
@@ -667,6 +688,35 @@ export const ColormapSection: React.FC<ColormapSectionProps> = ({
               const hasValidBounds = zMin !== Infinity && zMax !== -Infinity;
               const range = hasValidBounds ? zMax - zMin : 0;
 
+              const locked = settings.hmap?.rangevalues;
+              if (locked) {
+                const formatLocked = engineeringFormatter(
+                  (plotJson?.layout as any)?.meta?.qimchi_units?.z,
+                  locked,
+                );
+                return (
+                  <div className="flex items-center justify-between gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+                    <span>
+                      Locked to {formatLocked(locked[0])} to {formatLocked(locked[1])}. The color
+                      histogram keeps these values as the data changes.
+                    </span>
+                    <button
+                      type="button"
+                      className="qimchi-dark-hover-plain shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-amber-100"
+                      onClick={() =>
+                        updateSetting(["hmap"], {
+                          ...settings.hmap,
+                          rangecolor: hasValidBounds ? unlockedRange([zMin, zMax], locked) : null,
+                          rangevalues: null,
+                        })
+                      }
+                    >
+                      Unlock
+                    </button>
+                  </div>
+                );
+              }
+
               const pctMin = settings.hmap?.rangecolor?.[0] ?? 0;
               const pctMax = settings.hmap?.rangecolor?.[1] ?? 100;
 
@@ -714,13 +764,121 @@ export const ColormapSection: React.FC<ColormapSectionProps> = ({
 interface AxisSectionProps extends SectionProps {
   axis: "x" | "y";
   plotType: string;
+  /**
+   * Data unit of the axis for an individual plot. Fixed intervals are available
+   * only for one plot because a shared interval may not suit multiple datasets.
+   */
+  unit?: string;
+  /** Automatic tick interval used as the initial fixed interval. */
+  automaticStep?: number;
 }
+
+const TICK_DENSITIES = [
+  { value: 3, label: "Fewer" },
+  { value: 5, label: "Normal" },
+  { value: 9, label: "More" },
+];
+
+const TickSpacingControl = ({
+  axis,
+  major,
+  unit,
+  automaticStep,
+  updateSetting,
+}: {
+  axis: "x" | "y";
+  major: PlotAppearanceSettings["x"]["maj"];
+  unit?: string;
+  automaticStep?: number;
+  updateSetting: SectionProps["updateSetting"];
+}) => {
+  const label = axis.toUpperCase();
+  const canFix = unit !== undefined;
+  const fixed = canFix && Boolean(major.dtick && major.dtick > 0);
+  const unitText = unit ? ` (${unit})` : "";
+  const numberOrNull = (text: string) => {
+    const value = Number.parseFloat(text);
+    return Number.isFinite(value) ? value : null;
+  };
+  return (
+    <div className="space-y-3">
+      {canFix && (
+        <div>
+          <span className="block text-sm font-medium text-gray-700 mb-1.5">Tick Spacing</span>
+          <Segmented
+            label={`${label}-axis tick spacing`}
+            value={fixed ? "fixed" : "auto"}
+            options={[
+              { value: "auto", label: "Automatic", title: "Choose round values for the range" },
+              { value: "fixed", label: "Fixed step", title: "Place ticks at a set interval" },
+            ]}
+            onChange={(next) =>
+              next === "auto"
+                ? updateSetting([axis, "maj", "dtick"], null)
+                : updateSetting([axis, "maj", "dtick"], major.dtick || automaticStep || 1)
+            }
+          />
+        </div>
+      )}
+      {fixed ? (
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-sm font-medium text-gray-700">
+            Step{unitText}
+            <input
+              type="number"
+              step="any"
+              min="0"
+              value={major.dtick ?? ""}
+              onChange={(e) => {
+                const value = numberOrNull(e.target.value);
+                if (value !== null && value > 0) updateSetting([axis, "maj", "dtick"], value);
+              }}
+              className="mt-1 w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              aria-label={`${label}-axis tick step`}
+            />
+          </label>
+          <label className="block text-sm font-medium text-gray-700">
+            Start at{unitText}
+            <input
+              type="number"
+              step="any"
+              value={major.tick0 ?? ""}
+              placeholder="0"
+              onChange={(e) => updateSetting([axis, "maj", "tick0"], numberOrNull(e.target.value))}
+              className="mt-1 w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              aria-label={`${label}-axis first tick`}
+            />
+          </label>
+          <p className="col-span-2 text-xs leading-relaxed text-gray-500">
+            Enter values in the data&apos;s original unit, before any SI prefix shown on the axis.
+            For ticks every 50 mV on a volt axis, enter 0.05. Log axes always use automatic ticks.
+          </p>
+        </div>
+      ) : (
+        <div>
+          <span className="block text-sm font-medium text-gray-700 mb-1.5">Ticks</span>
+          <Segmented
+            label={`${label}-axis tick density`}
+            value={major.nticks}
+            options={TICK_DENSITIES.map((option) => ({
+              ...option,
+              title: `${option.label} ticks, at round numbers`,
+            }))}
+            onChange={(next) => updateSetting([axis, "maj", "nticks"], next)}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const AxisSection: React.FC<AxisSectionProps> = ({
   axis,
   plotType,
   settings,
   updateSetting,
+  unit,
+  automaticStep,
 }) => {
   const label = axis.toUpperCase();
   return (
@@ -813,21 +971,13 @@ export const AxisSection: React.FC<AxisSectionProps> = ({
             </>
           )}
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Number of Ticks
-            </label>
-            <input
-              type="number"
-              min="2"
-              max="20"
-              value={settings[axis].maj.nticks}
-              onChange={(e) => updateSetting([axis, "maj", "nticks"], parseInt(e.target.value))}
-              className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              title={`Number of ${label}-axis major ticks`}
-              aria-label={`Number of ${label}-axis major ticks`}
-            />
-          </div>
+          <TickSpacingControl
+            axis={axis}
+            major={settings[axis].maj}
+            unit={unit}
+            automaticStep={automaticStep}
+            updateSetting={updateSetting}
+          />
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Tick Color</label>
@@ -924,6 +1074,24 @@ export const AxisSection: React.FC<AxisSectionProps> = ({
           </div>
         </div>
 
+        {/* Show Minor Ticks Toggle */}
+        <div className="mb-4">
+          <div className="flex items-center justify-between">
+            <label className="text-sm font-medium text-gray-700">Show Minor Ticks</label>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings[axis].min.showticks}
+                onChange={(e) => updateSetting([axis, "min", "showticks"], e.target.checked)}
+                className="sr-only peer"
+                title={`Show ${label}-axis minor ticks`}
+                aria-label={`Show ${label}-axis minor ticks`}
+              />
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+            </label>
+          </div>
+        </div>
+
         <div className="space-y-4">
           {/* Minor Grid Settings - only show when grid is enabled */}
           {settings[axis].min.showgrid && (
@@ -978,71 +1146,79 @@ export const AxisSection: React.FC<AxisSectionProps> = ({
             </>
           )}
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Number of Ticks
-            </label>
-            <input
-              type="number"
-              min="2"
-              max="20"
-              value={settings[axis].min.nticks}
-              onChange={(e) => updateSetting([axis, "min", "nticks"], parseInt(e.target.value))}
-              className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              title={`Number of ${label}-axis minor ticks`}
-              aria-label={`Number of ${label}-axis minor ticks`}
-            />
-          </div>
+          {(settings[axis].min.showgrid || settings[axis].min.showticks) && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                Divisions per Major Step
+              </label>
+              <input
+                type="number"
+                min="2"
+                max="20"
+                value={settings[axis].min.nticks}
+                onChange={(e) => updateSetting([axis, "min", "nticks"], parseInt(e.target.value))}
+                className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                title={`${label}-axis minor divisions in each major step`}
+                aria-label={`${label}-axis minor divisions in each major step`}
+              />
+            </div>
+          )}
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Tick Color</label>
-            <input
-              type="color"
-              value={settings[axis].min.tickcolor}
-              onChange={(e) => updateSetting([axis, "min", "tickcolor"], e.target.value)}
-              className="w-12 h-10 border border-gray-300 rounded cursor-pointer"
-              title={`${label}-axis minor tick color`}
-              aria-label={`${label}-axis minor tick color`}
-            />
-          </div>
+          {settings[axis].min.showticks && (
+            <>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Tick Color</label>
+                <input
+                  type="color"
+                  value={settings[axis].min.tickcolor}
+                  onChange={(e) => updateSetting([axis, "min", "tickcolor"], e.target.value)}
+                  className="w-12 h-10 border border-gray-300 rounded cursor-pointer"
+                  title={`${label}-axis minor tick color`}
+                  aria-label={`${label}-axis minor tick color`}
+                />
+              </div>
 
-          <div>
-            <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1.5">
-              Tick Width
-              <span className="text-xs text-gray-500">{settings[axis].min.tickwidth}px</span>
-            </label>
-            <input
-              type="range"
-              min="1"
-              max="5"
-              step="0.5"
-              value={settings[axis].min.tickwidth}
-              onChange={(e) =>
-                updateSetting([axis, "min", "tickwidth"], parseFloat(e.target.value))
-              }
-              className="w-full"
-              title={`${label}-axis minor tick width`}
-              aria-label={`${label}-axis minor tick width`}
-            />
-          </div>
+              <div>
+                <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1.5">
+                  Tick Width
+                  <span className="text-xs text-gray-500">{settings[axis].min.tickwidth}px</span>
+                </label>
+                <input
+                  type="range"
+                  min="1"
+                  max="5"
+                  step="0.5"
+                  value={settings[axis].min.tickwidth}
+                  onChange={(e) =>
+                    updateSetting([axis, "min", "tickwidth"], parseFloat(e.target.value))
+                  }
+                  className="w-full"
+                  title={`${label}-axis minor tick width`}
+                  aria-label={`${label}-axis minor tick width`}
+                />
+              </div>
 
-          <div>
-            <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1.5">
-              Tick Length
-              <span className="text-xs text-gray-500">{settings[axis].min.ticklen}px</span>
-            </label>
-            <input
-              type="range"
-              min="2"
-              max="15"
-              step="1"
-              value={settings[axis].min.ticklen}
-              onChange={(e) => updateSetting([axis, "min", "ticklen"], parseInt(e.target.value))}
-              className="w-full"
-              title={`${label}-axis minor tick length`}
-              aria-label={`${label}-axis minor tick length`}
-            />
-          </div>
+              <div>
+                <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1.5">
+                  Tick Length
+                  <span className="text-xs text-gray-500">{settings[axis].min.ticklen}px</span>
+                </label>
+                <input
+                  type="range"
+                  min="2"
+                  max="15"
+                  step="1"
+                  value={settings[axis].min.ticklen}
+                  onChange={(e) =>
+                    updateSetting([axis, "min", "ticklen"], parseInt(e.target.value))
+                  }
+                  className="w-full"
+                  title={`${label}-axis minor tick length`}
+                  aria-label={`${label}-axis minor tick length`}
+                />
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 # Local imports
+from api import background as background_pool
 from api import (
     demo,
     diagnostics,
@@ -27,6 +28,7 @@ from api import (
     plots,
     settings,
 )
+from api.hosts import AllowedHostsMiddleware
 from api.shared.db import db_status, run_migrations, seed_local_user, set_db_status
 
 # Load environment variables from file
@@ -46,8 +48,30 @@ _enable_kaleido_warmup = os.environ.get("ENABLE_KALEIDO_WARMUP", "true").lower()
 )
 
 
-def _warm_export_pool(pool: ProcessPoolExecutor, workers: int) -> None:
-    """Warm each export worker off the event loop with one real render."""
+def _env_number(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
+# Each warm worker runs its own Chrome process. Starting several during launch
+# can cause a short CPU spike, so warm one after the app has settled.
+_kaleido_warmup_delay = _env_number("KALEIDO_WARMUP_DELAY", 30)
+_kaleido_warmup_workers = int(_env_number("KALEIDO_WARMUP_WORKERS", 1))
+
+
+def _warm_export_pool(
+    pool: ProcessPoolExecutor,
+    workers: int,
+    delay: float = 0.0,
+    cancelled: threading.Event | None = None,
+) -> None:
+    """Warm ``workers`` export processes with one render each after ``delay`` seconds."""
+    if workers < 1 or (cancelled is not None and cancelled.wait(delay)):
+        return
+    if cancelled is None and delay:
+        time.sleep(delay)
     try:
         started = time.perf_counter()
         futures = [
@@ -93,6 +117,19 @@ async def export_health() -> dict:
     return {"ok": True, "id": "qimchi", "dbReady": db_ready, "dbError": db_error}
 
 
+def _backfill_measurement_keys() -> None:
+    try:
+        from api.identity_index import backfill_annotated_measurements
+
+        count = backfill_annotated_measurements()
+        if count:
+            logging.getLogger("qimchi").info(
+                "Recorded the file keys of %d annotated measurements", count
+            )
+    except Exception:
+        logging.getLogger("qimchi").exception("Recording measurement keys failed")
+
+
 # FastAPI app instance with a lifespan handler to create/shutdown export workers
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -120,13 +157,10 @@ async def lifespan(app: FastAPI):
             await asyncio.to_thread(run_migrations)
             await asyncio.to_thread(seed_local_user)
             set_db_status(True, None)
+            background_pool.submit(_backfill_measurement_keys)
         except Exception as exc:
             logging.exception("Qimchi DB init failed (library features disabled)")
             set_db_status(False, f"{type(exc).__name__}: {exc}")
-
-        app.state.kaleido_sync_started = export_render.start_kaleido_sync_server(
-            "api-process"
-        )
 
         # Pre-spawn worker processes; keep conservative worker count
         # Respect EXPORT_MAX_WORKERS env var if provided, else conservative default
@@ -139,15 +173,27 @@ async def lifespan(app: FastAPI):
             initializer=export_render.init_export_worker,
         )
 
-        # Warm the worker processes in the background.
+        # Workers start on demand; prewarm a limited number after startup settles.
+        app.state.warmup_cancelled = threading.Event()
         if _enable_kaleido_warmup:
+            warm = min(max_workers, _kaleido_warmup_workers)
             threading.Thread(
                 target=_warm_export_pool,
-                args=(app.state.export_pool, max_workers),
+                args=(
+                    app.state.export_pool,
+                    warm,
+                    _kaleido_warmup_delay,
+                    app.state.warmup_cancelled,
+                ),
                 name="kaleido-warmup",
                 daemon=True,
             ).start()
-            logging.info("Kaleido warm-up started for %d export worker(s)", max_workers)
+            logging.info(
+                "Kaleido warm-up of %d of %d export worker(s) starts in %.0fs",
+                warm,
+                max_workers,
+                _kaleido_warmup_delay,
+            )
         else:
             logging.info("Kaleido warm-up skipped (ENABLE_KALEIDO_WARMUP=0)")
     except Exception:
@@ -158,7 +204,11 @@ async def lifespan(app: FastAPI):
     finally:
         for task in background:
             task.cancel()
+        cancelled = getattr(app.state, "warmup_cancelled", None)
+        if cancelled is not None:
+            cancelled.set()
         await asyncio.to_thread(diagnostics.sampler.snapshot, "shutdown")
+        background_pool.shutdown()
         demo.shutdown()
         try:
             pool = getattr(app.state, "export_pool", None)
@@ -168,11 +218,12 @@ async def lifespan(app: FastAPI):
         except Exception:
             logging.exception("Error shutting down export pool")
         finally:
-            if getattr(app.state, "kaleido_sync_started", False):
+            if export_render.kaleido_sync_server_running():
                 export_render.stop_kaleido_sync_server("api-process")
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(AllowedHostsMiddleware)
 
 # Requests slower than this are logged with their duration.
 _SLOW_REQUEST_SECONDS = 1.0

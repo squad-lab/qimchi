@@ -5,6 +5,7 @@ import type { Layout } from "plotly.js";
 import Plotly from "../components/Plots/plotly";
 import { applyThemeToLayout, darkTheme, lightTheme } from "../components/Plots/themes";
 import type { PlotTheme } from "../components/interfaces";
+import { fitLayoutToWidth } from "./fitTitle";
 
 /** The first font file listed in an @font-face `src`. */
 export const fontUrlOf = (src: string): string | null =>
@@ -144,10 +145,12 @@ export function withDrawnSize<T extends { layout?: object }>(
 ): T {
   const graph = container?.querySelector<HTMLElement>(".js-plotly-plot");
   if (!graph?.clientWidth || !graph.clientHeight) return figure;
-  return {
-    ...figure,
-    layout: { ...figure.layout, width: graph.clientWidth, height: graph.clientHeight },
-  };
+  // Fit the titles as the plot on screen does, so that the exported image matches it.
+  const layout = fitLayoutToWidth(
+    { ...figure.layout, width: graph.clientWidth, height: graph.clientHeight },
+    graph.clientWidth,
+  );
+  return { ...figure, layout };
 }
 
 /** Render the current Plotly view as a transparent PNG using the light or dark export style. */

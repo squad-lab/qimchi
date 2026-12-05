@@ -231,7 +231,7 @@ test("a filter result still in flight when Reset is pressed is discarded", async
   }
 });
 
-test("names filters and labels the colour range in the data's units", async ({ page }) => {
+test("names filters and labels the color range in the data's units", async ({ page }) => {
   const state = await mockLiveHeatmapApi(page);
   state.transformResult = liveHeatmap.early;
   // Live refreshes of the filtered plot must show the same data.
@@ -402,7 +402,7 @@ test("a data slider reaches its maximum and keeps its place when a filter is app
   const range = panel.locator('input[type="range"]').first();
   await range.focus();
   await page.keyboard.press("End");
-  await expect(panel.getByText("1.000000").first()).toBeVisible();
+  await expect(range).toHaveAttribute("title", "temperature slider value: 1");
   await expect.poll(sliderValue).toBe(1);
 
   await panel.getByRole("tab", { name: /^Scale/ }).click();
@@ -420,12 +420,73 @@ test("a data slider reaches its maximum and keeps its place when a filter is app
 
   // The plot's saved state keeps the slider too, so the next live refresh does not reset it.
   await panel.getByRole("tab", { name: /Sliders/ }).click();
-  await expect(panel.getByText("1.000000").first()).toBeVisible();
+  await expect(range).toHaveAttribute("title", "temperature slider value: 1");
   await panel.getByRole("button", { name: "Close modal" }).click();
   await expect.poll(() => plotRequests.length, { timeout: 8_000 }).toBeGreaterThan(before + 1);
   for (const request of plotRequests.slice(before + 1)) {
     expect(request.slider?.temperature?.value).toBe(1);
   }
+});
+
+test("a slider can show the mean or spread over its dimension, and keeps it on refresh", async ({
+  page,
+}) => {
+  const state = await mockLiveHeatmapApi(page);
+  const slider = { repetition: { min: 0, max: 2, step: 1, value: 0 } };
+  type SliderRequest = { slider?: Record<string, { value: number; mode?: string }> };
+  const plotRequests: SliderRequest[] = [];
+  await page.route("**/plot/", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.plotType !== "HeatMap") return route.fallback();
+    plotRequests.push(body);
+    await route.fulfill({
+      json: {
+        success: true,
+        message: "created",
+        plots: [
+          {
+            id: "plot-HeatMap",
+            plot_ref: "plot-ref-HeatMap",
+            type: "HeatMap",
+            is_live: true,
+            plotJson: liveHeatmap.early,
+            slider_config: slider,
+          },
+        ],
+      },
+    });
+  });
+  const lastSlider = () =>
+    (state.transformRequests.at(-1) as SliderRequest | undefined)?.slider?.repetition;
+  await openLiveHeatmap(page);
+
+  await page.getByRole("button", { name: "Edit filters" }).first().click();
+  const panel = page.locator('[data-tour="filters-panel"]');
+  await panel.getByRole("tab", { name: /Sliders/ }).click();
+  const modes = panel.getByRole("radiogroup", { name: "How the plot uses repetition" });
+  await expect(modes.getByRole("radio", { name: "Slice" })).toHaveAttribute("aria-checked", "true");
+
+  await modes.getByRole("radio", { name: "Mean" }).click();
+  await expect.poll(() => lastSlider()?.mode).toBe("mean");
+  await expect(panel.locator('input[type="range"]')).toHaveCount(0);
+  await expect(panel.getByText(/Each point is the mean across repetition/)).toBeVisible();
+
+  await modes.getByRole("radio", { name: "Std dev" }).click();
+  await expect.poll(() => lastSlider()?.mode).toBe("std");
+
+  const before = plotRequests.length;
+  await panel.getByRole("button", { name: "Close modal" }).click();
+  await expect.poll(() => plotRequests.length, { timeout: 8_000 }).toBeGreaterThan(before + 1);
+  for (const request of plotRequests.slice(before + 1)) {
+    expect(request.slider?.repetition?.mode).toBe("std");
+  }
+
+  // Reset to the first value and disable the reduction.
+  await page.getByRole("button", { name: "Edit filters" }).first().click();
+  await panel.getByRole("tab", { name: /Sliders/ }).click();
+  await panel.getByRole("button", { name: "Reset repetition slider" }).click();
+  await expect.poll(() => lastSlider()).toEqual({ ...slider.repetition });
+  await expect(panel.locator('input[type="range"]')).toHaveCount(1);
 });
 
 test("switching an axis between linear and log clears the zoom", async ({ page }) => {
@@ -446,6 +507,28 @@ test("switching an axis between linear and log clears the zoom", async ({ page }
     .poll(async () => 10 ** ((await heatmapState(page))?.yRange[0] ?? 99))
     .toBeLessThan(190e6);
   expect(10 ** (await heatmapState(page))!.yRange[1]).toBeGreaterThan(205e6);
+});
+
+test("a log axis keeps Plotly's decade ticks", async ({ page }) => {
+  await mockLiveHeatmapApi(page);
+  await openLiveHeatmap(page);
+  await page.getByRole("button", { name: "Edit appearance" }).first().click();
+  await page.getByRole("button", { name: "Y-Axis", exact: true }).click();
+  await page.getByLabel("Y-axis type").click();
+  await page.getByText("Log", { exact: true }).last().click();
+
+  // Linear engineering ticks on a log axis made Plotly place billions of minor ticks.
+  const yaxis = () =>
+    page
+      .locator("[data-tour=plots] .js-plotly-plot")
+      .first()
+      .evaluate((node) => {
+        const axis = (node as unknown as { _fullLayout: { yaxis: Record<string, unknown> } })
+          ._fullLayout.yaxis;
+        return { type: axis.type, tickmode: axis.tickmode, exponentformat: axis.exponentformat };
+      });
+  await expect.poll(async () => (await yaxis()).type).toBe("log");
+  expect(await yaxis()).toMatchObject({ tickmode: "auto", exponentformat: "power" });
 });
 
 test("turning on background correction keeps the zoom", async ({ page }) => {
@@ -508,4 +591,81 @@ test("contrast filters follow Flip Heatmap in the filter menu", async ({ page })
     "Sigmoid Correction",
     "Rescale Intensity",
   ]);
+});
+
+test("resetting the plot from its ribbon clears the open Filters panel too", async ({ page }) => {
+  const state = await mockLiveHeatmapApi(page);
+  await openLiveHeatmap(page);
+
+  await page.getByRole("button", { name: "Edit filters" }).first().click();
+  const panel = page.locator('[data-tour="filters-panel"]');
+  await panel.getByRole("tab", { name: "Diff along Y" }).click();
+  await panel.getByText("Apply", { exact: true }).click();
+  await expect.poll(() => state.transformRequests.length).toBeGreaterThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Reset plot" }).first().dispatchEvent("click");
+  await expect(page.getByText("Plot successfully reset to original state")).toBeVisible();
+
+  const before = state.transformRequests.length;
+  await panel.getByRole("tab", { name: "Normalize" }).click();
+  await panel.getByText("Apply", { exact: true }).click();
+  await expect.poll(() => state.transformRequests.length).toBeGreaterThan(before);
+  expect(state.transformRequests.at(-1)!.filters_order).toEqual(["normalize"]);
+});
+
+test("axis grid and tick colors, tick counts and minor ticks reach the plot", async ({ page }) => {
+  await mockLiveHeatmapApi(page);
+  await openLiveHeatmap(page);
+  const xaxis = () =>
+    page.evaluate(() => {
+      const gd = (Array.from(document.querySelectorAll(".js-plotly-plot")) as any[]).find(
+        (plot) => plot.data?.[0]?.type === "heatmap",
+      );
+      const axis = gd._fullLayout.xaxis;
+      return {
+        gridcolor: axis.gridcolor,
+        tickcolor: axis.tickcolor,
+        ticks: axis.tickvals?.length ?? 0,
+        minorTicks: axis.minor?.ticks,
+        minorValues: axis.minor?.tickvals?.length ?? 0,
+      };
+    });
+
+  await page.getByRole("button", { name: "Edit appearance" }).first().dispatchEvent("click");
+  const panel = page.locator('[data-tour="appearance-panel"]');
+  await panel.getByRole("button", { name: "X-Axis" }).click();
+  await panel.getByLabel("Show X-axis major grid", { exact: true }).check({ force: true });
+  await panel.getByLabel("X-axis major grid color", { exact: true }).fill("#ff0000");
+  await panel.getByLabel("X-axis major tick color", { exact: true }).fill("#00ff00");
+  await expect.poll(async () => (await xaxis()).gridcolor).toBe("#ff0000");
+  await expect.poll(async () => (await xaxis()).tickcolor).toBe("#00ff00");
+
+  const before = (await xaxis()).ticks;
+  await panel
+    .getByRole("radiogroup", { name: "X-axis tick density" })
+    .getByRole("radio", { name: "More" })
+    .click();
+  await expect.poll(async () => (await xaxis()).ticks).toBeGreaterThan(before);
+
+  // A fixed step puts a tick at every step, in the data's own units (volts here).
+  await panel
+    .getByRole("radiogroup", { name: "X-axis tick spacing" })
+    .getByRole("radio", { name: "Fixed step" })
+    .click();
+  await panel.getByLabel("X-axis tick step").fill("0.05");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const gd = (Array.from(document.querySelectorAll(".js-plotly-plot")) as any[]).find(
+          (plot) => plot.data?.[0]?.type === "heatmap",
+        );
+        return (gd._fullLayout.xaxis.tickvals as number[]).map((v) => Math.round(v * 100) / 100);
+      }),
+    )
+    .toEqual([-1.6, -1.55, -1.5, -1.45, -1.4, -1.35, -1.3, -1.25, -1.2]);
+
+  expect((await xaxis()).minorTicks).not.toBe("outside");
+  await panel.getByLabel("Show X-axis minor ticks").check({ force: true });
+  await expect.poll(async () => (await xaxis()).minorTicks).toBe("outside");
+  expect((await xaxis()).minorValues).toBeGreaterThan(0);
 });

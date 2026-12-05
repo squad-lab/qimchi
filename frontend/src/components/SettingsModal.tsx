@@ -14,6 +14,7 @@ import {
   MoveHorizontal,
   MoveVertical,
   Palette,
+  PocketKnife,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -30,7 +31,14 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { useToast } from "../hooks/useToast";
 import { saveTextFile } from "../utils/saveTextFile";
 import Tooltip from "./Tooltip";
+import Segmented from "./Segmented";
+import { localUtcOffset } from "../utils/explorerTime";
+import { DATE_FORMATS, formatMeasurementDate } from "../utils/measurementDate";
+
+// The Unix epoch, shown in each date format as an example.
+const DATE_EXAMPLE = "1970-01-01T00:00:00Z";
 import UpdatesPanel from "./UpdatesPanel";
+import FilterListSettings from "./FilterListSettings";
 import LogBundlePanel from "./LogBundlePanel";
 import { useUpdateStore } from "../stores/updateStore";
 import {
@@ -60,6 +68,7 @@ const buildSections = (updates: boolean): ModalSection[] => [
   { id: "explorer", label: "Explorer", icon: <FolderTree size={16} /> },
   { id: "live", label: "Live", icon: <Radio size={16} /> },
   { id: "plots", label: "Plots", icon: <ChartScatter size={16} /> },
+  { id: "filters", label: "Filters", icon: <PocketKnife size={16} /> },
   {
     id: "heatmap",
     label: "HeatMap",
@@ -106,6 +115,20 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { id: "plot-width", sectionId: "plots", sectionLabel: "Plots", label: "Plot width" },
   { id: "sort", sectionId: "explorer", sectionLabel: "Explorer", label: "Sort by" },
   {
+    id: "time-zone",
+    sectionId: "explorer",
+    sectionLabel: "Explorer",
+    label: "Show times in",
+    keywords: "utc local time zone timestamp date clock",
+  },
+  {
+    id: "explorer-seconds",
+    sectionId: "explorer",
+    sectionLabel: "Explorer",
+    label: "Show seconds",
+    keywords: "time timestamp date clock",
+  },
+  {
     id: "auto-add",
     sectionId: "live",
     sectionLabel: "Live",
@@ -147,6 +170,34 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     keywords: "markers arrow keys nudge",
   },
   { id: "square", sectionId: "plots", sectionLabel: "Plots", label: "Square plots" },
+  {
+    id: "histogram-log",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Color Histogram on a log scale",
+    keywords: "color range histogram counts log",
+  },
+  {
+    id: "show-date",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Show the measurement date",
+    keywords: "time timestamp started",
+  },
+  {
+    id: "date-format",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Date format",
+    keywords: "time timestamp basket day month year",
+  },
+  {
+    id: "date-seconds",
+    sectionId: "plots",
+    sectionLabel: "Plots",
+    label: "Show seconds in the date",
+    keywords: "time timestamp",
+  },
   {
     id: "closed-plots",
     sectionId: "plots",
@@ -208,6 +259,13 @@ const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     sectionLabel: "LinePlot · Line & markers",
     label: "Markers",
     keywords: "symbol color size opacity",
+  },
+  {
+    id: "filter-list",
+    sectionId: "filters",
+    sectionLabel: "Filters",
+    label: "Filters shown",
+    keywords: "hide show order reorder filter list",
   },
   { id: "formats", sectionId: "export", sectionLabel: "Export", label: "Formats" },
   { id: "variants", sectionId: "export", sectionLabel: "Export", label: "Variants" },
@@ -422,41 +480,6 @@ const Toggle = ({
   </label>
 );
 
-const Segmented = <T extends string | number>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (value: T) => void;
-  label: string;
-}) => (
-  <div
-    role="radiogroup"
-    aria-label={label}
-    className="flex w-full rounded-md border border-gray-300"
-  >
-    {options.map((option, index) => (
-      <button
-        key={String(option.value)}
-        type="button"
-        role="radio"
-        aria-checked={value === option.value}
-        onClick={() => onChange(option.value)}
-        className={`min-w-0 flex-1 px-3 py-1 text-sm ${index > 0 ? "border-l border-gray-300" : ""} ${
-          value === option.value
-            ? "bg-blue-600 text-white"
-            : "text-gray-700 hover:bg-gray-100 qimchi-dark-hover-plain"
-        }`}
-      >
-        {option.label}
-      </button>
-    ))}
-  </div>
-);
-
 const Checkboxes = <T extends string>({
   values,
   options,
@@ -530,11 +553,20 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
   const updatesSupported = useUpdateStore((state) => state.supported);
   const sections = useMemo(() => buildSections(updatesSupported), [updatesSupported]);
   const [activeSection, setActiveSection] = useState("general");
+  const [filterListType, setFilterListType] = useState<"heatmap" | "line">("heatmap");
   const [query, setQuery] = useState("");
   const [highlightIndex, setHighlightIndex] = useState(0);
 
   useEffect(() => {
-    if (isOpen && initialSection) setActiveSection(initialSection);
+    if (!isOpen || !initialSection) return;
+    // A suffix such as "filters.heatmap" opens the matching filter list.
+    const [section, listType] = initialSection.split(".");
+    if (section === "filters" && (listType === "heatmap" || listType === "line")) {
+      setFilterListType(listType);
+      setActiveSection("filters");
+    } else {
+      setActiveSection(initialSection);
+    }
   }, [isOpen, initialSection]);
   const settings = useSettingsStore((state) => state.settings);
   const available = useSettingsStore((state) => state.available);
@@ -815,6 +847,58 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
                 onChange={(on) => update(["plots", "squarify"], on)}
               />
             </Field>
+            <Field
+              label="Color Histogram on a log scale"
+              description="Use a logarithmic count scale so small groups remain visible beside large peaks. The histogram's Log button controls the same setting."
+              inline
+            >
+              <Toggle
+                label="Color Histogram on a log scale"
+                checked={settings.plots.colorHistogramLogCounts}
+                onChange={(on) => update(["plots", "colorHistogramLogCounts"], on)}
+              />
+            </Field>
+
+            <GroupHeading title="Date" />
+            <Field
+              label="Show the measurement date"
+              description="Show when each plot's measurement started, in its bottom-left corner."
+              inline
+            >
+              <Toggle
+                label="Show the measurement date"
+                checked={settings.plots.showDate}
+                onChange={(on) => update(["plots", "showDate"], on)}
+              />
+            </Field>
+            <Field
+              label="Date format"
+              description="How dates are written on plots and in the Basket's details."
+            >
+              <select
+                aria-label="Date format"
+                value={settings.plots.dateFormat}
+                onChange={(e) => update(["plots", "dateFormat"], e.target.value)}
+                className="rounded border border-gray-300 p-1.5 text-sm"
+              >
+                {DATE_FORMATS.map((format) => (
+                  <option key={format} value={format}>
+                    {formatMeasurementDate(DATE_EXAMPLE, format)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Show seconds in the date"
+              description="Include seconds in the date on each plot."
+              inline
+            >
+              <Toggle
+                label="Show seconds in the date"
+                checked={settings.plots.dateSeconds}
+                onChange={(on) => update(["plots", "dateSeconds"], on)}
+              />
+            </Field>
 
             <GroupHeading title="LineCut" />
             <Field
@@ -857,6 +941,32 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
             />
           </>
         );
+      case "filters":
+        return (
+          <>
+            <SectionHeader title="Filters" onReset={() => resetSection(["filters"])} />
+            <p className="mb-4 border-b border-gray-200 pb-4 text-xs text-gray-500">
+              Choose the filters and their order as they appear in the Filters modal. A hidden
+              filter will remain available on any plot already using it.
+            </p>
+            <Field label="Filters shown" description="HeatMaps and LinePlots have their own lists.">
+              <Segmented
+                label="Plot type"
+                value={filterListType}
+                options={[
+                  { value: "heatmap", label: "HeatMap" },
+                  { value: "line", label: "LinePlot" },
+                ]}
+                onChange={setFilterListType}
+              />
+            </Field>
+            <FilterListSettings
+              type={filterListType}
+              settings={settings.filters[filterListType]}
+              onChange={(next) => update(["filters", filterListType], next)}
+            />
+          </>
+        );
       case "explorer":
         return (
           <>
@@ -874,6 +984,31 @@ const SettingsModal = ({ isOpen, onClose, initialSection }: SettingsModalProps) 
                   </option>
                 ))}
               </select>
+            </Field>
+            <Field
+              label="Show times in"
+              description="Choose the time zone used beside each measurement. QCoDeS runs are grouped by UTC date, so UTC times always match their date group."
+            >
+              <Segmented
+                label="Show times in"
+                value={settings.explorer.timeZone}
+                options={[
+                  { value: "utc", label: "UTC" },
+                  { value: "local", label: `Local time (${localUtcOffset()})` },
+                ]}
+                onChange={(timeZone) => update(["explorer", "timeZone"], timeZone)}
+              />
+            </Field>
+            <Field
+              label="Show seconds"
+              description="Include seconds in the times beside each measurement."
+              inline
+            >
+              <Toggle
+                label="Show seconds in Explorer times"
+                checked={settings.explorer.showSeconds}
+                onChange={(on) => update(["explorer", "showSeconds"], on)}
+              />
             </Field>
           </>
         );

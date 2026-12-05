@@ -27,7 +27,6 @@ interface SampleGroup {
   samplePath: string;
   cryostatName: string;
   pooledFilename: string;
-  databaseUuid?: string;
   items: BasketItem[];
 }
 
@@ -44,7 +43,6 @@ type NoteScope = "measurement" | "sample";
 interface NoteTarget {
   scope: NoteScope;
   path: string;
-  uuid?: string;
   runId?: number;
   samplePath?: string;
   sampleName?: string;
@@ -185,11 +183,9 @@ export default function Notes({
         const databasePathParts = normalizedDatabasePath.split("/").filter(Boolean);
         const databaseName = databasePathParts[databasePathParts.length - 1] || "QCoDeS";
         const key = `qcodes:${normalizedDatabasePath.toLowerCase()}`;
-        const databaseUuid = getAttrValue(item, "qimchi_db_uuid", "qimchi_db_uuid");
         const existing = groups.get(key);
         if (existing) {
           existing.items.push(item);
-          existing.databaseUuid ||= databaseUuid;
           return;
         }
         groups.set(key, {
@@ -199,7 +195,6 @@ export default function Notes({
           samplePath: databasePath,
           cryostatName: "QCoDeS",
           pooledFilename: "Overall database notes",
-          databaseUuid,
           items: [item],
         });
         return;
@@ -253,13 +248,9 @@ export default function Notes({
       const group = sampleGroups.find((sample) =>
         sample.items.some((item) => item.id === selectedMeasurement.id),
       );
-      const qcodesRun = /\.(db|sqlite)#run_id=\d+$/i.test(selectedMeasurement.path);
-      const qcodesUuid = getAttrValue(selectedMeasurement, "qimchi_db_uuid", "qimchi_db_uuid");
-      if (qcodesRun && !qcodesUuid) return null;
       return {
         scope: "measurement" as NoteScope,
         path: selectedMeasurement.path,
-        uuid: qcodesUuid,
         runId: getRunId(selectedMeasurement),
         samplePath: group?.samplePath || undefined,
         sampleName: group?.sampleName,
@@ -271,11 +262,9 @@ export default function Notes({
     if (selectedScope === "sample" && selectedSample) {
       const fallbackMeasurement = selectedSample.items[0];
       if (selectedSample.kind === "qcodes") {
-        if (!selectedSample.databaseUuid) return null;
         return {
           scope: "measurement" as NoteScope,
           path: selectedSample.samplePath,
-          uuid: selectedSample.databaseUuid,
           displayName: selectedSample.pooledFilename,
           readOnly: true,
         };
@@ -291,7 +280,7 @@ export default function Notes({
     }
 
     return null;
-  }, [selectedScope, selectedMeasurement, selectedSample, sampleGroups, getAttrValue, getRunId]);
+  }, [selectedScope, selectedMeasurement, selectedSample, sampleGroups, getRunId]);
 
   const handleSelectionChange = useCallback(
     (itemId: string | null) => {
@@ -397,7 +386,6 @@ export default function Notes({
       samplePath?: string,
       sampleName?: string,
       cryostatName?: string,
-      uuid?: string,
       runId?: number,
     ) => {
       setLoading(true);
@@ -417,7 +405,6 @@ export default function Notes({
           {
             path,
             note_scope: scope,
-            uuid,
             run_id: runId,
             sample_path: samplePath,
             sample_name: sampleName,
@@ -498,7 +485,6 @@ export default function Notes({
         selectedTarget.samplePath,
         selectedTarget.sampleName,
         selectedTarget.cryostatName,
-        selectedTarget.uuid,
         selectedTarget.runId,
       );
     };
@@ -543,7 +529,6 @@ export default function Notes({
           path: selectedTarget.path,
           notes,
           note_scope: selectedTarget.scope,
-          uuid: selectedTarget.uuid,
           run_id: selectedTarget.runId,
           sample_path: selectedTarget.samplePath,
           sample_name: selectedTarget.sampleName,
@@ -619,7 +604,6 @@ export default function Notes({
         selectedTarget.samplePath,
         selectedTarget.sampleName,
         selectedTarget.cryostatName,
-        selectedTarget.uuid,
         selectedTarget.runId,
       );
     } else {

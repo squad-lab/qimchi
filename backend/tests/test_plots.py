@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from api import figures, plots
 from api.figures import HeatMap, Line
+from api.filters import _extract_axis_data
 from api.models import PlotRequest
 
 
@@ -173,8 +174,20 @@ def test_slider_configuration_handles_ranges_singletons_and_bad_coords():
         .expand_dims(bad=["not-numeric", "still-not-numeric"])
     )
     config = plots.gen_slider_config(dataset, ["x", "bad"])
+    units = {name: config[name].pop("unit") for name in ("sweep", "single")}
     assert config["sweep"] == {"min": 0.0, "max": 2.0, "step": 1.0, "value": 0.0}
     assert config["single"] == {"min": 7.0, "max": 7.0, "step": 1.0, "value": 7.0}
+    assert units["single"]["label"] == "single"
+
+
+def test_slider_carries_its_unit_for_si_prefixes():
+    dataset = _dataset().assign_coords(
+        sweep=("sweep", [1e-4, 2e-4, 3e-4], {"units": "V", "long_name": "Gate"})
+    )
+    unit = plots.gen_slider_config(dataset, ["x"])["sweep"]["unit"]
+    assert unit["label"] == "Gate"
+    assert unit["unit_text"] == "V"
+    assert unit["engineering_units_text"]["-6"] == "µV"
 
 
 def test_data_slicing_uses_nearest_and_duplicate_coordinate_fallback():
@@ -594,6 +607,192 @@ def test_a_labelled_dimension_is_sliced_by_position():
     assert clamped["signal"].values.tolist() == [8.0, 9.0, 10.0, 11.0]
 
 
+def _repeated_sweep() -> xr.Dataset:
+    """Three repetitions of a gate sweep; the last was stopped two points early."""
+    current = np.array(
+        [[1.0, 2.0, 3.0, 4.0], [3.0, 4.0, 5.0, 6.0], [5.0, 6.0, np.nan, np.nan]]
+    )
+    return xr.Dataset(
+        {
+            "current": (
+                ("repetition", "gate"),
+                current,
+                {"label": "Current", "unit": "A"},
+            ),
+            "gate_readback": (
+                ("repetition", "gate"),
+                np.tile([0.0, 1.0, 2.0, 3.0], (3, 1)) + [[0.0], [0.1], [0.2]],
+            ),
+            "offset": ("gate", np.ones(4)),
+        },
+        coords={
+            "repetition": [0, 1, 2],
+            "gate": [0.0, 1.0, 2.0, 3.0],
+            "time": (("repetition", "gate"), np.arange(12.0).reshape(3, 4)),
+        },
+        attrs={"path": "/data/repeated.nc"},
+    )
+
+
+def _trace_values(plot_json, axis):
+    return _extract_axis_data(plot_json["data"][0], axis)
+
+
+def test_a_slider_can_average_its_dimension():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 0, "mode": "mean"}}
+    )
+
+    assert result.sizes == {"gate": 4}
+    np.testing.assert_allclose(result["current"], [3.0, 4.0, 4.0, 5.0])
+    assert result["current"].attrs == {
+        "label": "Current, mean over repetition",
+        "long_name": "Current, mean over repetition",
+        "unit": "A",
+    }
+    # Coordinates along the averaged dimension are averaged with it.
+    np.testing.assert_allclose(result["time"], [4.0, 5.0, 6.0, 7.0])
+    assert "time" in result.coords
+    np.testing.assert_array_equal(result["offset"], np.ones(4))
+    assert result.attrs == dataset.attrs
+
+
+def test_a_slider_can_take_the_spread_along_its_dimension():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 0, "mode": "std"}}
+    )
+
+    # The sample standard deviation, of the points each repetition measured.
+    np.testing.assert_allclose(result["current"], [2.0, 2.0, np.sqrt(2), np.sqrt(2)])
+    assert result["current"].attrs["label"] == "Current, std dev over repetition"
+    assert result["current"].attrs["unit"] == "A"
+    # A constant has no spread to show, so it is left as it is.
+    np.testing.assert_array_equal(result["offset"], np.ones(4))
+
+
+def test_a_spread_is_drawn_against_the_mean_of_a_measured_axis():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate_readback"], {"repetition": {"value": 0, "mode": "std"}}
+    )
+
+    np.testing.assert_allclose(result["gate_readback"], [0.1, 1.1, 2.1, 3.1])
+    assert (
+        result["gate_readback"].attrs["label"] == "gate_readback, mean over repetition"
+    )
+
+
+def test_a_point_measured_once_has_no_spread():
+    dataset = _repeated_sweep().isel(repetition=[1, 2])
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 1, "mode": "std"}}
+    )
+
+    assert np.isnan(result["current"].values[2:]).all()
+
+
+def test_a_plotted_dimension_is_never_reduced():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset,
+        ["gate", "repetition"],
+        {"gate": {"value": 0, "mode": "mean"}, "repetition": {"value": 0}},
+    )
+
+    assert result.sizes == dataset.sizes
+
+
+def test_an_unknown_slider_mode_picks_the_value():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 1, "mode": "median"}}
+    )
+
+    np.testing.assert_array_equal(result["current"], [3.0, 4.0, 5.0, 6.0])
+
+
+def test_only_the_plotted_variables_are_reduced():
+    dataset = _repeated_sweep()
+
+    result = plots.apply_data_slicing(
+        dataset, ["gate"], {"repetition": {"value": 0, "mode": "mean"}}, ["current"]
+    )
+
+    assert "gate_readback" not in result
+    np.testing.assert_allclose(result["current"], [3.0, 4.0, 4.0, 5.0])
+    # A variable that does not span the averaged dimension is kept as it is.
+    np.testing.assert_array_equal(result["offset"], np.ones(4))
+
+
+@pytest.mark.parametrize("create", ["create_line_plots", "create_heat_maps"])
+def test_plots_reduce_only_what_they_draw(monkeypatch, create):
+    reduced = []
+    reduce = plots.reduce_dimensions
+
+    def spy(dataset, reductions, axes, plotted=None):
+        reduced.append(plotted)
+        return reduce(dataset, reductions, axes, plotted)
+
+    monkeypatch.setattr(plots, "reduce_dimensions", spy)
+    dataset = _repeated_sweep().expand_dims(row=[0.0, 1.0])
+    indeps = ["gate"] if create == "create_line_plots" else ["row", "gate"]
+
+    getattr(plots, create)(
+        [dataset],
+        ["/data/repeated.nc"],
+        indeps,
+        ["current"],
+        slider={"repetition": {"value": 0, "mode": "mean"}},
+    )
+
+    assert reduced == [["current"]]
+
+
+def test_line_plots_return_and_use_the_requested_slider_mode():
+    created = plots.create_line_plots(
+        [_repeated_sweep()],
+        ["/data/repeated.nc"],
+        ["gate"],
+        ["current"],
+        slider={"repetition": {"value": 0, "mode": "mean"}, "absent": {"mode": "std"}},
+    )
+
+    plot = created[0]
+    assert plot["slider_config"]["repetition"]["mode"] == "mean"
+    assert "absent" not in plot["slider_config"]
+    units = plot["plotJson"]["layout"]["meta"]["qimchi_units"]["y"]
+    assert (units["label"], units["unit"]) == ("Current, mean over repetition", "A")
+    np.testing.assert_allclose(
+        _trace_values(plot["plotJson"], "y"), [3.0, 4.0, 4.0, 5.0]
+    )
+
+
+def test_heat_maps_average_a_repeated_map():
+    dataset = xr.Dataset(
+        {"z": (("repetition", "x", "y"), np.arange(8.0).reshape(2, 2, 2))},
+        coords={"repetition": [0, 1], "x": [0.0, 1.0], "y": [0.0, 1.0]},
+    )
+
+    created = plots.create_heat_maps(
+        [dataset],
+        ["/run.nc"],
+        ["x", "y"],
+        ["z"],
+        slider={"repetition": {"value": 0, "mode": "mean"}},
+    )
+
+    z = _trace_values(created[0]["plotJson"], "z").reshape(2, 2)
+    np.testing.assert_allclose(z, [[2.0, 3.0], [4.0, 5.0]])
+
+
 def _fits_and_std() -> xr.Dataset:
     """Two variables that share the plotted axes but not their other dimensions."""
     return xr.Dataset(
@@ -732,7 +931,7 @@ async def test_an_unexpected_failure_becomes_a_response_not_a_traceback(
     assert "validator exploded" in result.message
 
 
-def test_heatmap_colour_range_does_not_leak_between_plots():
+def test_heatmap_color_range_does_not_leak_between_plots():
     def heatmap(values):
         dataset = xr.Dataset(
             {"z": (("x", "y"), values)},
@@ -973,7 +1172,7 @@ def test_live_refresh_timing_is_written_to_the_app_log(monkeypatch):
     assert "points=250000" in line and "live plots=3" in line
 
 
-def test_a_dependent_axis_colours_the_line_by_the_sweep():
+def test_a_dependent_axis_colors_the_line_by_the_sweep():
     dataset = _shared_sweep_dataset()
 
     figure = Line({}, dataset, ["measured_gate"], ["current"]).plot().to_dict()
@@ -982,11 +1181,11 @@ def test_a_dependent_axis_colours_the_line_by_the_sweep():
     assert trace["mode"] == "lines+markers"
     assert trace["marker"]["showscale"] is True
     # to_dict() hands numeric arrays over in Plotly's binary form.
-    colour = trace["marker"]["color"]
-    decoded = np.frombuffer(base64.b64decode(colour["bdata"]), dtype=colour["dtype"])
+    color = trace["marker"]["color"]
+    decoded = np.frombuffer(base64.b64decode(color["bdata"]), dtype=color["dtype"])
     np.testing.assert_allclose(decoded, dataset["gate"].values)
     assert "gate" in trace["marker"]["colorbar"]["title"]["text"].lower()
-    # Hover labels survive frontend marker-colour overrides.
+    # Hover labels survive frontend marker-color overrides.
     assert "%{customdata}" in trace["hovertemplate"]
     assert trace["customdata"] == ["0", "1", "2", "3"]
 
@@ -1109,3 +1308,127 @@ async def test_a_request_without_dependents_is_invalid():
         PlotRequest(fpaths=["/x.nc"], indeps=["a", "b"], deps=[], plotType="HeatMap")
     )
     assert result.invalid is True
+
+
+def _plotted_values(values) -> np.ndarray:
+    if isinstance(values, dict):
+        return np.frombuffer(base64.b64decode(values["bdata"]), dtype=values["dtype"])
+    return np.asarray(values)
+
+
+def _corrected_bias_dataset() -> xr.Dataset:
+    """Create a gate-bias sweep with corrected bias and time coordinates."""
+    gate = np.array([0.0, 1.0, 2.0])
+    bias = np.array([-1.0, 0.0, 1.0, 2.0])
+    current = gate[:, None] + bias[None, :] * 0.1
+    return xr.Dataset(
+        {"current": (("gate", "bias"), current)},
+        coords={
+            "gate": gate,
+            "bias": bias,
+            "bias_corrected": (("gate", "bias"), bias[None, :] - current * 0.5),
+            "time": ("gate", np.array([10.0, 20.0, 35.0])),
+        },
+        attrs={"path": "/data/run.nc"},
+    )
+
+
+def test_a_coordinate_can_be_plotted_along_its_own_sweep():
+    dataset = _corrected_bias_dataset()
+
+    valid = plots.validate_axes([dataset], ["gate"], ["time"], "LinePlot")
+    flat = plots.validate_axes([dataset], ["bias"], ["time"], "LinePlot")
+    [plot] = plots.create_line_plots([dataset], ["/data/run.nc"], ["gate"], ["time"])
+
+    assert valid["valid"], valid["errors"]
+    assert not flat["valid"]
+    np.testing.assert_allclose(
+        _plotted_values(plot["plotJson"]["data"][0]["y"]), [10.0, 20.0, 35.0]
+    )
+
+
+def test_a_setpoint_can_be_plotted_against_its_readback():
+    dataset = _shared_sweep_dataset()
+
+    [plot] = plots.create_line_plots(
+        [dataset], ["/data/run.nc"], ["measured_gate"], ["gate"]
+    )
+
+    np.testing.assert_allclose(
+        _plotted_values(plot["plotJson"]["data"][0]["y"]), [0.0, 1.0, 2.0, 3.0]
+    )
+
+
+def test_a_two_dimensional_coordinate_can_be_a_heat_map():
+    dataset = _corrected_bias_dataset()
+
+    valid = plots.validate_axes(
+        [dataset], ["gate", "bias"], ["bias_corrected"], "HeatMap"
+    )
+    [plot] = plots.create_heat_maps(
+        [dataset], ["/data/run.nc"], ["gate", "bias"], ["bias_corrected"]
+    )
+
+    assert valid["valid"], valid["errors"]
+    z = _plotted_values(plot["plotJson"]["data"][0]["z"]).reshape(3, 4)
+    np.testing.assert_allclose(z, dataset["bias_corrected"].values, rtol=1e-6)
+
+
+def test_a_cut_follows_a_coordinate_heat_map():
+    dataset = _corrected_bias_dataset()
+    cut = {
+        "start": {"gate": 0.0, "bias": 0.0},
+        "end": {"gate": 2.0, "bias": 0.0},
+        "points": 3,
+    }
+
+    [plot] = plots.create_line_plots(
+        [dataset], ["/data/run.nc"], ["gate", "bias"], ["bias_corrected"], cut=cut
+    )
+
+    expected = dataset["bias_corrected"].sel(bias=0.0).values
+    np.testing.assert_allclose(
+        _plotted_values(plot["plotJson"]["data"][0]["y"]), expected
+    )
+
+
+def _unlabelled_sweep_dataset() -> xr.Dataset:
+    """Create a map with no coordinate for its outer sweep."""
+    return xr.Dataset(
+        {"signal": (("sweep", "x"), np.arange(12.0).reshape(3, 4))},
+        coords={"x": [0.0, 0.5, 1.0, 1.5]},
+        attrs={"path": "/data/run.nc"},
+    )
+
+
+def test_a_dimension_without_coordinates_can_be_an_axis():
+    dataset = _unlabelled_sweep_dataset()
+
+    [heat_map] = plots.create_heat_maps(
+        [dataset], ["/data/run.nc"], ["sweep", "x"], ["signal"]
+    )
+    [line] = plots.create_line_plots([dataset], ["/data/run.nc"], ["sweep"], ["signal"])
+
+    np.testing.assert_array_equal(
+        _plotted_values(heat_map["plotJson"]["data"][0]["y"]), [0, 1, 2]
+    )
+    np.testing.assert_array_equal(
+        _plotted_values(line["plotJson"]["data"][0]["x"]), [0, 1, 2]
+    )
+    assert set(line["slider_config"]) == {"x"}
+    assert "sweep" not in dataset.coords, "the loaded dataset is left as it was"
+
+
+def test_axis_positions_are_numbered_only_for_the_requested_axes():
+    dataset = _unlabelled_sweep_dataset()
+
+    indexed = plots.index_axis_dimensions(dataset, ["x", "signal"])
+
+    assert indexed is dataset
+    valid = plots.validate_axes(
+        [plots.index_axis_dimensions(dataset, ["sweep"])],
+        ["sweep"],
+        ["signal"],
+        "LinePlot",
+    )
+    assert valid["valid"], valid["errors"]

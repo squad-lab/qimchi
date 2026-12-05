@@ -28,14 +28,18 @@ const isBinaryArraySpec = (value: unknown): value is BinaryArraySpec =>
   typeof (value as BinaryArraySpec).bdata === "string" &&
   typeof (value as BinaryArraySpec).dtype === "string";
 
+const typedArrayFor = (dtype: unknown) =>
+  TYPED_ARRAYS[
+    String(dtype)
+      .trim()
+      .replace(/^[<>=|]/, "")
+      .toLowerCase()
+  ];
+
 /** Decode a `{dtype, bdata}` payload, or return null for an unknown dtype or bad data. */
 const decodeBinaryArray = (spec: BinaryArraySpec): ArrayLike<number> | null => {
   try {
-    const dtype = String(spec.dtype)
-      .trim()
-      .replace(/^[<>=|]/, "")
-      .toLowerCase();
-    const TypedArray = TYPED_ARRAYS[dtype];
+    const TypedArray = typedArrayFor(spec.dtype);
     if (!TypedArray) return null;
     const bin = atob(String(spec.bdata));
     const bytes = new Uint8Array(bin.length);
@@ -196,3 +200,61 @@ export const numericExtent = (values: unknown, keepNonFinite = false): number[] 
 /** Return the flattened `toNumeric2DArray` extent without allocating it. */
 export const numeric2DExtent = (values: unknown): number[] =>
   extentOf((visit) => forEachRow(values, (forEachValue) => forEachValue(visit)));
+
+/** Visit every value, including NaN, in a two-dimensional array without copying it. */
+export const forEachNumeric2D = (values: unknown, visit: (value: number) => void): void =>
+  forEachRow(values, (forEachValue) => forEachValue(visit));
+
+/**
+ * Decode a two-dimensional Plotly binary array and cache its rows on the
+ * array specification, matching Plotly's behavior and avoiding repeated work.
+ */
+export const keepDecodedRows = (values: unknown): void => {
+  if (!isBinaryArraySpec(values)) return;
+  const spec = values as BinaryArraySpec & { shape?: unknown; _inputArray?: unknown };
+  if (Array.isArray(spec._inputArray)) return;
+  const shape = parseShape(spec.shape);
+  if (!shape || shape.rows <= 0 || shape.cols <= 0) return;
+  const flat = decodeBinaryArray(spec);
+  if (!flat || !ArrayBuffer.isView(flat) || flat.length < shape.rows * shape.cols) return;
+  const { cols } = shape;
+  const typed = flat as unknown as Float64Array;
+  const rows = Array.from({ length: shape.rows }, (_, r) =>
+    typed.subarray(r * cols, (r + 1) * cols),
+  );
+  try {
+    spec._inputArray = rows;
+  } catch {
+    // Frozen specifications cannot cache decoded rows.
+  }
+};
+
+/** Return the number of values across all rows without decoding the array. */
+export const numericLength = (values: unknown): number => {
+  if (isBinaryArraySpec(values)) {
+    const shape = (values as { shape?: unknown }).shape;
+    const dims =
+      typeof shape === "number"
+        ? [shape]
+        : Array.isArray(shape)
+          ? shape
+          : typeof shape === "string"
+            ? shape.split(",")
+            : null;
+    if (dims) return dims.map(Number).reduce((count, size) => count * (size || 0), 1);
+    const TypedArray = typedArrayFor(values.dtype) as unknown as
+      { BYTES_PER_ELEMENT: number } | undefined;
+    if (!TypedArray) return 0;
+    const padding = values.bdata.endsWith("==") ? 2 : values.bdata.endsWith("=") ? 1 : 0;
+    const bytes = (values.bdata.length * 3) / 4 - padding;
+    return Math.floor(bytes / TypedArray.BYTES_PER_ELEMENT);
+  }
+  if (!isArrayLikeValue(values) || typeof values === "string") return 0;
+  const list = values as ArrayLike<unknown>;
+  if (list.length > 0 && typeof list[0] === "object" && list[0] !== null) {
+    let count = 0;
+    for (let i = 0; i < list.length; i++) count += numericLength(list[i]);
+    return count;
+  }
+  return list.length;
+};

@@ -3,10 +3,17 @@ import { Layout, Config, Data } from "plotly.js";
 import Plotly from "./plotly";
 
 // Local imports
-import { engineeringPresentation, unitMetaFromLayout } from "./engineeringTicks";
+import {
+  engineeringPresentation,
+  minorDivisions,
+  minorTickValues,
+  unitMetaFromLayout,
+} from "./engineeringTicks";
 import { lightTheme, darkTheme, applyThemeToLayout } from "./themes";
 import { useThemeStore } from "../../stores/themeStore";
 import { releaseHeatmapImages } from "../../utils/heatmapImages";
+import { FIT_PLOTS_EVENT } from "./SlideOpen";
+import { fitLayoutToWidth } from "../../utils/fitTitle";
 
 type PlotlyJSON = {
   data: Data[];
@@ -147,14 +154,46 @@ const forgetTypesetMath = (): void => {
 // that on as a title edit redrew the plot, which reticked it, and so on forever.
 const ownRelayouts = new WeakMap<HTMLDivElement, Record<string, unknown>>();
 
-const isOwnRelayout = (node: HTMLDivElement, event: Record<string, unknown>): boolean => {
+/** Return the part of a relayout event that did not come from our own relayouts. */
+const withoutOwnRelayout = (
+  node: HTMLDivElement,
+  event: Record<string, unknown>,
+): Record<string, unknown> => {
   const own = ownRelayouts.get(node);
-  if (!own) return false;
-  const keys = Object.keys(event);
+  if (!own) return event;
   const same = (key: string) => JSON.stringify(own[key]) === JSON.stringify(event[key]);
-  if (keys.length === 0 || !keys.every((key) => key in own && same(key))) return false;
+  const rest: Record<string, unknown> = {};
+  let matched = false;
+  for (const key of Object.keys(event)) {
+    if (key in own && same(key)) matched = true;
+    else rest[key] = event[key];
+  }
+  if (!matched) return event;
   ownRelayouts.delete(node);
-  return true;
+  return rest;
+};
+
+const titleText = (title: unknown): string | undefined =>
+  typeof title === "string" ? title : (title as { text?: string } | undefined)?.text;
+
+/** Return relayout changes that fit drawn titles to a new width. */
+const titleRefit = (node: HTMLDivElement, fitted: Partial<Layout>): Record<string, unknown> => {
+  const drawn = (node as unknown as { layout?: Partial<Layout> }).layout;
+  const update: Record<string, unknown> = {};
+  const want = titleText(fitted.title);
+  if (want !== undefined && want !== titleText(drawn?.title)) {
+    update["title.text"] = want;
+    update["title.pad.t"] = (fitted.title as { pad?: { t?: number } } | undefined)?.pad?.t ?? null;
+    update["margin.t"] = fitted.margin?.t ?? null;
+  }
+  const drawnAnnotations = (drawn?.annotations ?? []) as { text?: string }[];
+  ((fitted.annotations ?? []) as { text?: string }[]).forEach((annotation, index) => {
+    const text = annotation?.text;
+    if (text !== undefined && drawnAnnotations[index] && text !== drawnAnnotations[index].text) {
+      update[`annotations[${index}].text`] = text;
+    }
+  });
+  return update;
 };
 
 /** Rebuild engineering ticks for the visible axis ranges. */
@@ -167,18 +206,29 @@ const retickForCurrentRange = (node: HTMLDivElement, layout: Partial<Layout>): v
   const update: Record<string, unknown> = {};
   for (const axis of ["x", "y"] as const) {
     const full = fullLayout[`${axis}axis`];
+    // Engineering ticks are linear; a log axis keeps Plotly's own decades.
+    if (full?.type !== "linear") continue;
     const range = (full?.range ?? []).map(Number).filter(Number.isFinite);
     if (range.length !== 2) continue;
 
     // Autorange uses the data extent; zoom uses the visible range.
     const extent = full?.autorange ? drawnExtent(node, axis) : range;
-    const presentation = engineeringPresentation(units[axis], extent, 5);
+    const own = layout[`${axis}axis`] as Parameters<typeof minorDivisions>[0];
+    const presentation = engineeringPresentation(units[axis], extent, Number(own?.nticks ?? 5), {
+      step: (own as { dtick?: number } | undefined)?.dtick,
+      start: (own as { tick0?: number } | undefined)?.tick0,
+    });
     if (!presentation) continue;
     // Avoid a relayout loop when the ticks already match.
     if (sameTicks(full?.tickvals, presentation.tickvals)) continue;
 
     update[`${axis}axis.tickvals`] = presentation.tickvals;
     update[`${axis}axis.ticktext`] = presentation.ticktext;
+    update[`${axis}axis.minor.tickvals`] = minorTickValues(
+      presentation.tickvals,
+      extent,
+      minorDivisions(own),
+    );
     if (presentation.title !== undefined) {
       update[`${axis}axis.title.text`] = presentation.title;
     }
@@ -192,6 +242,7 @@ const retickForCurrentRange = (node: HTMLDivElement, layout: Partial<Layout>): v
 };
 
 type AxisWithTicks = {
+  type?: string;
   range?: unknown[];
   tickvals?: unknown[];
   ticktext?: unknown[];
@@ -350,11 +401,15 @@ const PlotComponent: React.FC<Props> = React.memo(
     layoutBaseRef.current = layoutBase;
 
     const enhancedLayout: Partial<Layout> = useMemo(
-      () => ({
-        ...layoutBase,
-        width: dimensions.width || undefined,
-        height: dimensions.height || undefined,
-      }),
+      () =>
+        fitLayoutToWidth(
+          {
+            ...layoutBase,
+            width: dimensions.width || undefined,
+            height: dimensions.height || undefined,
+          },
+          dimensions.width,
+        ),
       [layoutBase, dimensions.width, dimensions.height],
     );
 
@@ -413,10 +468,14 @@ const PlotComponent: React.FC<Props> = React.memo(
           rendered.config === enhancedConfig;
 
         if (sizeOnly) {
+          // One relayout for the size and the titles, so the plot is drawn once.
+          const titles = titleRefit(node, enhancedLayout);
+          if (Object.keys(titles).length) ownRelayouts.set(node, titles);
           await Plotly.relayout(node, {
             width: dimensions.width,
             height: dimensions.height,
-          });
+            ...titles,
+          } as Partial<Layout>);
           retickForCurrentRange(node, layoutBase);
           forgetTypesetMath();
           return true;
@@ -470,9 +529,11 @@ const PlotComponent: React.FC<Props> = React.memo(
           if (typeof plotEl.on === "function") {
             const handler = (event: Plotly.PlotRelayoutEvent) => {
               const node = plottedNodeRef.current;
-              if (node && isOwnRelayout(node, event as Record<string, unknown>)) return;
+              const data = event as Record<string, unknown>;
+              const rest = node ? withoutOwnRelayout(node, data) : data;
+              if (!Object.keys(rest).length) return;
               if (node) retickForCurrentRange(node, layoutBaseRef.current);
-              onRelayoutRef.current?.(event as Record<string, unknown>);
+              onRelayoutRef.current?.(rest);
             };
             relayoutListenerRef.current = handler;
             plotEl.on("plotly_relayout", handler);
@@ -637,11 +698,17 @@ const PlotComponent: React.FC<Props> = React.memo(
 
       // ResizeObserver can miss browser-level layout changes.
       window.addEventListener("resize", debouncedUpdate);
+      const fitNow = () => {
+        clearTimeout(timeoutId);
+        updateDimensions();
+      };
+      window.addEventListener(FIT_PLOTS_EVENT, fitNow);
 
       return () => {
         clearTimeout(timer);
         clearTimeout(timeoutId);
         window.removeEventListener("resize", debouncedUpdate);
+        window.removeEventListener(FIT_PLOTS_EVENT, fitNow);
         resizeObserver.disconnect();
         visibilityObserver.disconnect();
       };

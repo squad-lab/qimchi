@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import math
 import re
 from dataclasses import dataclass
 from html import unescape
 from typing import Any, Mapping
+
+import numpy as np
 
 UNIT_META_KEY = "qimchi_units"
 COLORBAR_TITLE_ANNOTATION_NAME = "qimchi-colorbar-title"
@@ -19,6 +22,9 @@ COLORBAR_GUTTER_MIN_PX = 110
 COLORBAR_GUTTER_MAX_PX = 180
 # Covers the annotation's 0.02-paper offset from the plot's right edge.
 COLORBAR_GUTTER_PADDING_PX = 16
+# 6.75 is also a little bit off, but the best compromise for now
+COLORBAR_TITLE_XSHIFT_PX = 6.75
+COLORBAR_TITLE_YSHIFT_PX = -8
 # Fira Sans glyph width adjusted for MathJax's smaller fraction terms.
 _COLORBAR_GLYPH_EM = 0.45
 TITLE_TEMPLATE_KEY = "title_template"
@@ -75,7 +81,6 @@ _UNIT_ALIASES = {
 _UNIT_FACTORS: dict[str, dict[str, int]] = {
     "Ω": {"V": 1, "A": -1},
     "S": {"A": 1, "V": -1},
-    "Hz": {"s": -1},
     "W": {"V": 1, "A": 1},
 }
 _DERIVED_FACTORS: tuple[tuple[dict[str, int], str], ...] = (
@@ -85,8 +90,10 @@ _DERIVED_FACTORS: tuple[tuple[dict[str, int], str], ...] = (
     ({"V": 1, "A": 1}, "W"),
 )
 
+# Hz is preferred over 1/s for clarity
 _KNOWN_BASE_UNITS = {
     "A",
+    "Hz",
     "C",
     "F",
     "H",
@@ -297,6 +304,10 @@ def _factor_derived_units(factors: Mapping[str, int]) -> dict[str, int]:
     remaining = {symbol: power for symbol, power in factors.items() if power}
     rendered: dict[str, int] = {}
     for identity, symbol in _DERIVED_FACTORS:
+        # To ensure V/s is left as-is and not as Hz·V
+        # 1/s alone is shown as Hz (see _canonical_symbol)
+        if all(power < 0 for power in identity.values()):
+            continue
         while all(
             remaining.get(base, 0) >= power
             if power > 0
@@ -341,26 +352,54 @@ def _engineering_exponent(scale: float) -> int | None:
     return exponent if exponent in _EXPONENT_TO_PREFIX else None
 
 
+def _split_factors(
+    factors: Mapping[str, int],
+) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    factors = _factor_derived_units(factors)
+    numerator = [(symbol, power) for symbol, power in factors.items() if power > 0]
+    denominator = [(symbol, -power) for symbol, power in factors.items() if power < 0]
+    return sorted(numerator), sorted(denominator)
+
+
+def _prefix_power(factors: Mapping[str, int]) -> int:
+    """
+    Return the power of the prefixed factor, or 0 when no prefix is valid.
+
+    Prefix the first numerator factor. Its power scales the prefix, so mm² is
+    10⁻⁶ m². For reciprocal units, prefix a first-power denominator factor;
+    for example, 1/mV is 10³/V.
+
+    """
+    if _canonical_symbol(factors):
+        return 1
+    numerator, denominator = _split_factors(factors)
+    if numerator:
+        return numerator[0][1]
+    if denominator and denominator[0][1] == 1:
+        return 1
+    return 0
+
+
 def _format_factors(
     factors: Mapping[str, int], *, prefix_exponent: int = 0, latex: bool = False
 ) -> str:
+    """
+    Format a unit with ``prefix_exponent`` applied to its first factor.
+
+    The exponent applies to the symbol: 3 on m² produces km², or 10⁶ m².
+
+    """
     canonical = _canonical_symbol(factors)
     prefix = _EXPONENT_TO_PREFIX.get(prefix_exponent)
     if canonical and prefix is not None:
         symbol = f"{prefix}{canonical}"
         return _format_symbol(symbol, latex=latex)
 
-    factors = _factor_derived_units(factors)
-
-    numerator = [(symbol, power) for symbol, power in factors.items() if power > 0]
-    denominator = [(symbol, -power) for symbol, power in factors.items() if power < 0]
-    numerator.sort()
-    denominator.sort()
-    # Prefix only first-power units; for example, kV² scales by 10⁶, not 10³.
+    numerator, denominator = _split_factors(factors)
     if prefix_exponent and prefix is not None:
-        if numerator and numerator[0][1] == 1:
-            numerator[0] = (f"{prefix}{numerator[0][0]}", 1)
-        elif not numerator and denominator and denominator[0][1] == 1:
+        if numerator:
+            numerator[0] = (f"{prefix}{numerator[0][0]}", numerator[0][1])
+        elif denominator and denominator[0][1] == 1:
             # 1/V displayed at 10³ means "per mV": the prefix inverts.
             inverse_prefix = _EXPONENT_TO_PREFIX.get(-prefix_exponent)
             if inverse_prefix is not None:
@@ -388,8 +427,16 @@ def render_unit(unit: Unit | str | None, *, latex: bool = False) -> str:
     if parsed.is_dimensionless:
         return ""
     exponent = _engineering_exponent(parsed.scale)
-    if exponent is not None:
-        return _format_factors(parsed.factor_map, prefix_exponent=exponent, latex=latex)
+    power = _prefix_power(parsed.factor_map)
+    if exponent is not None and (exponent == 0 or power):
+        symbol_exponent = exponent // power if power else 0
+        if (
+            symbol_exponent * power == exponent
+            and symbol_exponent in _EXPONENT_TO_PREFIX
+        ):
+            return _format_factors(
+                parsed.factor_map, prefix_exponent=symbol_exponent, latex=latex
+            )
     base = _format_factors(parsed.factor_map, latex=latex)
     scale_text = f"{parsed.scale:g}"
     return f"{scale_text}\\,{base}" if latex else f"{scale_text} {base}"
@@ -432,9 +479,15 @@ def _nearest_prefix_exponent(value_in_base_units: float) -> int:
     return min(24, max(-24, exponent))
 
 
-def _format_mantissa(value: float, max_decimals: int | None = None) -> str:
+def _format_mantissa(
+    value: float,
+    max_decimals: int | None = None,
+    significant_digits: int | None = None,
+) -> str:
     # Prefix selection is the policy.  ``g`` merely avoids binary-float noise;
     # it is deliberately not a fixed significant-digit or decimal-place rule.
+    if significant_digits is not None:
+        return f"{value:.{significant_digits}g}"
     if max_decimals is not None:
         return f"{value:.{max_decimals}f}".rstrip("0").rstrip(".")
     return f"{value:.8g}"
@@ -446,25 +499,34 @@ def format_quantity(
     *,
     latex: bool = False,
     max_decimals: int | None = None,
+    significant_digits: int | None = None,
 ) -> str:
     """Move a scalar to its nearest engineering prefix for presentation."""
     parsed = parse_unit(unit) if not isinstance(unit, Unit) else unit
     if parsed.opaque:
         separator = r"\," if latex else " "
         return (
-            f"{_format_mantissa(value, max_decimals)}{separator}"
+            f"{_format_mantissa(value, max_decimals, significant_digits)}{separator}"
             f"{render_unit(parsed, latex=latex)}"
         )
     value_in_base_units = value * parsed.scale
-    prefix_exponent = _nearest_prefix_exponent(value_in_base_units)
-    displayed_value = value_in_base_units / (10.0**prefix_exponent)
+    power = _prefix_power(parsed.factor_map)
+    # A prefix on m² moves the value by 10⁶ per step, so pick it from the
+    # value's square root: 0.0021 m² is 2100 mm².
+    prefix_exponent = (
+        _nearest_prefix_exponent(abs(value_in_base_units) ** (1 / power))
+        if power > 0
+        else 0
+    )
+    displayed_value = value_in_base_units / (10.0 ** (prefix_exponent * max(power, 0)))
     unit_text = _format_factors(
         parsed.factor_map, prefix_exponent=prefix_exponent, latex=latex
     )
+    mantissa = _format_mantissa(displayed_value, max_decimals, significant_digits)
     if not unit_text:
-        return _format_mantissa(displayed_value, max_decimals)
+        return mantissa
     separator = r"\," if latex else " "
-    return f"{_format_mantissa(displayed_value, max_decimals)}{separator}{unit_text}"
+    return f"{mantissa}{separator}{unit_text}"
 
 
 def axis_definition(
@@ -524,6 +586,19 @@ def _split_scale_suffix(label: Any) -> tuple[str, str]:
     return clean_label, ""
 
 
+# Labels for the unitless result of each normalization method.
+NORMALIZATION_NOTES = {"max": "normalized", "zscore": "z-score"}
+
+
+def _derivative_note(label: Any) -> str:
+    """Typeset a normalization method appended to a derivative label."""
+    clean_label = sanitize_label(label, "")
+    for note in NORMALIZATION_NOTES.values():
+        if clean_label.endswith(f", {note}"):
+            return rf",\ \text{{{note}}}"
+    return ""
+
+
 def _axis_title_with_rendered_unit(label: Any, latex_unit: str) -> str:
     clean_label, suffix_latex = _split_scale_suffix(label)
 
@@ -548,6 +623,97 @@ def plain_axis_title(definition: Mapping[str, Any]) -> str:
     return f"{normalized['label']} ({unit})" if unit else normalized["label"]
 
 
+HOVER_DIGITS = 3
+_MAX_HOVER_DIGITS = 12
+# Enough of an array to judge its step without copying a whole heat map.
+_HOVER_STEP_SAMPLE = 100_000
+_HOVER_VALUE_RE = re.compile(r"%\{(x|y|z|customdata):\.\d+~s\}")
+
+
+def _numeric_values(values: Any) -> np.ndarray | None:
+    if isinstance(values, Mapping) and "bdata" in values and "dtype" in values:
+        try:
+            array = np.frombuffer(
+                base64.b64decode(values["bdata"]), dtype=values["dtype"]
+            )
+        except (TypeError, ValueError):
+            return None
+        shape = values.get("shape")
+        if isinstance(shape, str) and shape:
+            try:
+                array = array.reshape([int(n) for n in shape.split(",")])
+            except ValueError:
+                pass
+        return array
+    if isinstance(values, np.ndarray):
+        return values
+    try:
+        return np.asarray(values, dtype=float)
+    except (TypeError, ValueError):
+        return None
+
+
+def hover_digits(values: Any) -> int:
+    """Return enough significant digits to distinguish neighbouring values."""
+    array = _numeric_values(values)
+    if array is None or array.dtype.kind not in "fiu" or array.size < 2:
+        return HOVER_DIGITS
+    if array.dtype.kind == "f" and np.isnan(array).all():
+        return HOVER_DIGITS
+    with np.errstate(all="ignore"):
+        largest = max(abs(float(np.nanmin(array))), abs(float(np.nanmax(array))))
+    if not math.isfinite(largest) or largest == 0:
+        return HOVER_DIGITS
+    rows = array.reshape(-1, array.shape[-1]) if array.ndim > 1 else array[None, :]
+    # Only the sample is copied, never a whole live heat map.
+    sample = rows[
+        : max(1, _HOVER_STEP_SAMPLE // rows.shape[1]), :_HOVER_STEP_SAMPLE
+    ].astype(float)
+    steps = np.abs(np.diff(sample, axis=-1)).ravel()
+    steps = steps[np.isfinite(steps) & (steps > 0)]
+    if not steps.size:
+        return HOVER_DIGITS
+    # The typical step, not the smallest: noise makes some steps arbitrarily small.
+    step = float(np.median(steps))
+    digits = math.floor(math.log10(largest)) - math.floor(math.log10(step)) + 1
+    return min(_MAX_HOVER_DIGITS, max(HOVER_DIGITS, digits))
+
+
+def fit_hover_precision(figure: Any) -> None:
+    """Format hover values with precision based on data."""
+    for trace in figure.data:
+        template = getattr(trace, "hovertemplate", None)
+        if not isinstance(template, str):
+            continue
+        digits: dict[str, int] = {}
+
+        def _value(match: re.Match[str]) -> str:
+            axis = match.group(1)
+            if axis not in digits:
+                digits[axis] = hover_digits(getattr(trace, axis, None))
+            return f"%{{{axis}:.{digits[axis]}~s}}"
+
+        fitted = _HOVER_VALUE_RE.sub(_value, template)
+        if fitted != template:
+            trace.hovertemplate = fitted
+
+
+def _takes_prefix(unit: Unit) -> bool:
+    """
+    Whether an SI prefix can be written on the unit
+
+    For example, V²·s would read as (mV)².
+
+    """
+    if _prefix_power(unit.factor_map) != 1:
+        return False
+    plain = _format_factors(unit.factor_map)
+    return any(
+        _format_factors(unit.factor_map, prefix_exponent=exponent) != plain
+        for exponent in (-3, 3)
+    )
+
+
 def hover_entry(definition: Mapping[str, Any], placeholder: str) -> str:
     """Build a Plotly hover line with engineering notation."""
     normalized = axis_definition(definition.get("label"), definition.get("unit"))
@@ -555,14 +721,16 @@ def hover_entry(definition: Mapping[str, Any], placeholder: str) -> str:
     unit = parse_unit(normalized["unit"])
     symbol = render_unit(unit)
 
-    if symbol and not unit.opaque and unit.scale == 1.0:
-        # Three significant figures cap the mantissa at two decimal places.
+    # Values without a unit to scale get a prefix too, or small ones would
+    # read as 0. `fit_hover_precision` adds digits where the data needs them.
+    value = f"%{{{placeholder}:.{HOVER_DIGITS}~s}}"
+    if symbol and not unit.opaque and unit.scale == 1.0 and _takes_prefix(unit):
         # Separate a numeric value from units that begin with a digit.
         separator = " " if symbol[0].isdigit() else ""
-        return f"{label}: %{{{placeholder}:.3~s}}{separator}{symbol}"
+        return f"{label}: {value}{separator}{symbol}"
     if symbol:
-        return f"{label} ({symbol}): %{{{placeholder}:.2~f}}"
-    return f"{label}: %{{{placeholder}:.2~f}}"
+        return f"{label} ({symbol}): {value}"
+    return f"{label}: {value}"
 
 
 def _axis_unit_layout_definition(definition: Mapping[str, Any]) -> dict[str, Any]:
@@ -581,6 +749,7 @@ def _axis_unit_layout_definition(definition: Mapping[str, Any]) -> dict[str, Any
         return enriched
 
     unprefixed = _format_factors(parsed.factor_map, latex=True)
+    power = _prefix_power(parsed.factor_map)
     units: dict[str, str] = {}
     units_text: dict[str, str] = {}
     titles: dict[str, str] = {}
@@ -591,13 +760,13 @@ def _axis_unit_layout_definition(definition: Mapping[str, Any]) -> dict[str, Any
             latex=True,
         )
         # Do not offer prefixes that the rendered unit cannot represent.
-        if exponent and latex_unit == unprefixed:
+        if exponent and (not power or latex_unit == unprefixed):
             continue
-        units[str(exponent)] = latex_unit
-        units_text[str(exponent)] = _format_factors(
-            parsed.factor_map, prefix_exponent=exponent
-        )
-        titles[str(exponent)] = _axis_title_with_rendered_unit(
+        # Keyed by how far the values move: mm² is 10⁻⁶ m².
+        key = str(exponent * power) if exponent else "0"
+        units[key] = latex_unit
+        units_text[key] = _format_factors(parsed.factor_map, prefix_exponent=exponent)
+        titles[key] = _axis_title_with_rendered_unit(
             normalized["label"],
             latex_unit,
         )
@@ -605,6 +774,11 @@ def _axis_unit_layout_definition(definition: Mapping[str, Any]) -> dict[str, Any
     enriched["engineering_units_text"] = units_text
     enriched["engineering_titles"] = titles
     return enriched
+
+
+def axis_display_definition(definition: Mapping[str, Any]) -> dict[str, Any]:
+    """Forms of the label, unit and the SI-prefixed unit used to show values."""
+    return _axis_unit_layout_definition(definition)
 
 
 def derivative_axis_title(
@@ -646,6 +820,7 @@ def _derivative_title_with_rendered_unit(
         numerator_term = rf"\mathrm{{d}}\,\mathrm{{{numerator}}}"
         denominator_term = rf"\mathrm{{d}}\,\mathrm{{{denominator}}}"
     _, scale_suffix = _split_scale_suffix(result_label)
+    scale_suffix = scale_suffix or _derivative_note(result_label)
     unit_suffix = rf"\;\left({latex_unit}\right)" if latex_unit else ""
     return (
         rf"$\frac{{{numerator_term}}}{{{denominator_term}}}"
@@ -709,7 +884,9 @@ def colorbar_title_annotation(text: str) -> dict[str, Any]:
         "xref": "paper",
         "yref": "paper",
         "x": 1.02,
-        "y": 0.88,
+        "xshift": COLORBAR_TITLE_XSHIFT_PX,
+        "y": 0.84,
+        "yshift": COLORBAR_TITLE_YSHIFT_PX,
         "xanchor": "left",
         "yanchor": "bottom",
         "align": "left",
@@ -826,6 +1003,7 @@ def set_figure_hover_entry(
         body = template[: len(template) - len(extra)]
         lines = [entry if placeholder in line else line for line in body.split("<br>")]
         trace.hovertemplate = "<br>".join(lines) + extra
+    fit_hover_precision(figure)
 
 
 def set_figure_axis_definition(
@@ -926,12 +1104,16 @@ def latex_text(value: Any) -> str:
     """Escape ordinary text for use inside ``\\mathrm{...}``."""
     text = sanitize_label(value)
     replacements = {
-        "\\": r"\backslash ",
+        "\\": r"\backslash{}",
         "_": r"\_",
         "%": r"\%",
         "&": r"\&",
         "#": r"\#",
         "{": r"\{",
         "}": r"\}",
+        "$": r"\$",
+        # The app's MathJax has only the base and ams packages, so no \char.
+        "^": r"{\hat{}}",
+        "~": r"{\sim}",
     }
     return "".join(replacements.get(char, char) for char in text)

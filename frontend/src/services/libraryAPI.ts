@@ -11,6 +11,7 @@ export interface LibraryState {
   hearted: boolean;
   trashed: boolean;
   unhearted_paths?: string[];
+  unhearted_uuids?: string[];
 }
 
 export interface MeasurementStateOut {
@@ -24,6 +25,8 @@ export interface MeasurementStateOut {
 export interface Tag {
   id: number;
   name: string;
+  /** "#rrggbb", or null for the default color. */
+  color?: string | null;
   /** Measurements currently carrying the tag; drives the delete confirmation. */
   count?: number;
 }
@@ -100,6 +103,12 @@ export async function renameTag(id: number, name: string): Promise<Tag> {
   return data;
 }
 
+/** Set a tag color, or pass null to clear it. */
+export async function setTagColor(id: number, color: string | null): Promise<Tag> {
+  const { data } = await axios.patch<Tag>(`${API_BASE_URL}/library/tags/${id}`, { color });
+  return data;
+}
+
 export async function deleteTag(id: number): Promise<void> {
   await axios.delete(`${API_BASE_URL}/library/tags/${id}`);
 }
@@ -157,6 +166,45 @@ export async function updateFilterPreset(
 
 export async function deleteFilterPreset(id: number): Promise<void> {
   await axios.delete(`${API_BASE_URL}/library/filter-presets/${id}`);
+}
+
+export interface SavedPlotSetup {
+  id: number;
+  name: string;
+  /** Saved plot setup data, parsed with `readPlotSetup`. */
+  setup: unknown;
+  updatedAt: string;
+}
+
+export async function getPlotSetups(): Promise<SavedPlotSetup[]> {
+  const { data } = await axios.get<SavedPlotSetup[]>(`${API_BASE_URL}/library/plot-setups`);
+  if (!Array.isArray(data)) throw new Error("The library did not return a list of plot setups.");
+  return data;
+}
+
+/** Save a plot setup; return HTTP 409 for a duplicate name. */
+export async function createPlotSetup(name: string, setup: object): Promise<SavedPlotSetup> {
+  const { data } = await axios.post<SavedPlotSetup>(`${API_BASE_URL}/library/plot-setups`, {
+    name,
+    setup,
+  });
+  return data;
+}
+
+/** Rename a plot setup, replace its plots, or both. */
+export async function updatePlotSetup(
+  id: number,
+  changes: { name?: string; setup?: object },
+): Promise<SavedPlotSetup> {
+  const { data } = await axios.patch<SavedPlotSetup>(
+    `${API_BASE_URL}/library/plot-setups/${id}`,
+    changes,
+  );
+  return data;
+}
+
+export async function deletePlotSetup(id: number): Promise<void> {
+  await axios.delete(`${API_BASE_URL}/library/plot-setups/${id}`);
 }
 
 /** Return the server error detail or a fallback message. */

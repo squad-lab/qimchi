@@ -12,6 +12,7 @@ and filter implementation without mocking any layer in that path.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import shutil
 import subprocess
@@ -21,7 +22,7 @@ import numpy as np
 import pytest
 from qimchi_connect import registry as live_db
 
-from api import plots
+from api import data_loader, plots
 from api.filters import _extract_axis_data
 from api.models import PlotRequest
 
@@ -106,24 +107,26 @@ def _plot_request(dataset_id: str) -> PlotRequest:
     )
 
 
-def _qanary_spec() -> str:
-    """Return the isolated producer requirement used by the live E2E.
+# The last release that writes with Zarr 2, and the current one. Releases
+# before 0.12 let in xarray 2026.9, which breaks their Zarr 2 writes.
+QANARY_RELEASES = ["qanary==0.12.3", "qanary==0.13.0"]
+
+
+def _qanary_specs() -> list[str]:
+    """Return the isolated producer requirements used by the live E2E.
 
     ``QIMCHI_QANARY_SPEC`` lets a developer exercise a local checkout, for
     example ``QIMCHI_QANARY_SPEC=../../qcutils``. CI and ordinary local runs
-    use the pinned released version below. Qanary is intentionally not a
-    backend extra because its Zarr 2 constraint conflicts with Qimchi's Zarr 3
-    environment even when that extra is not installed.
+    use the released versions above. Qanary is not a backend extra: it runs
+    in its own environment, as it does in a lab.
     """
     override = os.environ.get("QIMCHI_QANARY_SPEC")
-    if override:
-        return override
-
-    return "qanary==0.10.1"
+    return [override] if override else QANARY_RELEASES
 
 
-def test_qanary_live_heatmap_and_filter_use_the_production_qimchi_path(tmp_path):
-    """A partial Qanary grid should become a filtered live Qimchi heatmap."""
+@contextlib.contextmanager
+def _qanary_producer(tmp_path, qanary_spec):
+    """Run the Qanary producer and yield it with its measurement ID and log."""
     if shutil.which("uv") is None:
         pytest.skip("uv is required to run qanary in its isolated environment")
 
@@ -143,7 +146,7 @@ def test_qanary_live_heatmap_and_filter_use_the_production_qimchi_path(tmp_path)
                 "run",
                 "--no-project",
                 "--with",
-                _qanary_spec(),
+                qanary_spec,
                 "--python",
                 "3.13",
                 "python",
@@ -172,7 +175,30 @@ def test_qanary_live_heatmap_and_filter_use_the_production_qimchi_path(tmp_path)
             f"qanary producer did not report its measurement id; "
             f"log:\n{log_path.read_text(encoding='utf-8')}"
         )
+        yield process, dataset_id, log_path
 
+        return_code = process.wait(timeout=20)
+        assert return_code == 0, (
+            "qanary producer failed after publishing the live plot; "
+            f"log:\n{log_path.read_text(encoding='utf-8')}"
+        )
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=15)
+        live_db.configure_database(None)
+
+
+@pytest.mark.parametrize("qanary_spec", _qanary_specs())
+def test_qanary_live_heatmap_and_filter_use_the_production_qimchi_path(
+    tmp_path, qanary_spec
+):
+    """Verify that a partial Qanary grid becomes a filtered live heat map."""
+    with _qanary_producer(tmp_path, qanary_spec) as (process, dataset_id, log_path):
         observed_plot = None
         deadline = time.time() + 30
         while time.time() < deadline and process.poll() is None:
@@ -214,17 +240,67 @@ def test_qanary_live_heatmap_and_filter_use_the_production_qimchi_path(tmp_path)
         expected_flipped = -(100.0 * y_values[:, None] + x_values[None, :])
         np.testing.assert_allclose(z_values[measured], expected_flipped[measured])
 
-        return_code = process.wait(timeout=20)
-        assert return_code == 0, (
-            "qanary producer failed after publishing the live plot; "
-            f"log:\n{log_path.read_text(encoding='utf-8')}"
+
+def _still_published(dataset_id: str) -> bool:
+    """Return whether the producer still serves the measurement.
+
+    Registry and server state can change between checks, so query both.
+    """
+    record = live_db.get_measurement(dataset_id)
+    if record is None or not record.live_status:
+        return False
+    try:
+        listed = data_loader.live_client.list_live_measurements_sync(
+            record.ws_url, timeout=2.0, connect_timeout=2.0
         )
-    finally:
-        if process.poll() is None:
-            process.terminate()
+    except Exception:
+        return False
+    return dataset_id in listed
+
+
+@pytest.mark.parametrize("qanary_spec", _qanary_specs())
+def test_polling_a_qanary_measurement_fetches_only_new_rows_and_misses_none(
+    tmp_path, qanary_spec, monkeypatch
+):
+    """Every poll matches the producer, though only the newest rows are sent."""
+    asked = []
+    fetch = data_loader.live_client.open_live_measurement_sync
+
+    def counting_fetch(*args, since_rows=None, **kwargs):
+        asked.append(since_rows)
+        return fetch(*args, since_rows=since_rows, **kwargs)
+
+    monkeypatch.setattr(
+        data_loader.live_client, "open_live_measurement_sync", counting_fetch
+    )
+    monkeypatch.setattr(data_loader, "_LIVE_ACCUM", {})
+
+    with _qanary_producer(tmp_path, qanary_spec) as (process, dataset_id, log_path):
+        polls = 0
+        while process.poll() is None:
             try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=15)
-        live_db.configure_database(None)
+                loaded = data_loader.load_data_sync(f"memory://{dataset_id}")
+            except data_loader.DatasetResolutionError:
+                time.sleep(0.1)  # Not published yet.
+                continue
+            if loaded.loaded_from != "memory":
+                assert not _still_published(dataset_id), "read from disk while live"
+                break
+            signal = loaded.obj["signal"].transpose("x", "y")
+            values = signal.values
+            measured = np.isfinite(values).ravel()
+            # Qanary fills the grid row by row, so what has been measured is
+            # always a run of points from the start, with no gaps.
+            count = int(measured.sum())
+            assert measured[:count].all(), f"a measured point went missing: {values}"
+            expected = 100.0 * signal["x"].values[:, None] + signal["y"].values[None, :]
+            np.testing.assert_allclose(
+                values[np.isfinite(values)], expected[np.isfinite(values)]
+            )
+            polls += 1
+            time.sleep(0.05)
+
+    assert polls > 3, (
+        f"too few live polls; log:\n{log_path.read_text(encoding='utf-8')}"
+    )
+    assert sum(1 for since in asked if since) > 3, "too few polls asked for new rows"

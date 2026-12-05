@@ -2,7 +2,6 @@ import asyncio
 import sqlite3
 import sys
 import threading
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,18 +41,24 @@ async def test_load_data_async_zarr_runs_off_the_event_loop(tmp_path, monkeypatc
 
 def test_qcodes_loader_decodes_the_station_snapshot(tmp_path, monkeypatch):
     import qcodes.dataset
+    import qcodes.dataset.sqlite.database
 
     db_path = tmp_path / "runs.db"
     db_path.write_bytes(b"qcodes")
     qcodes_dataset = SimpleNamespace(
         to_xarray_dataset=lambda: xr.Dataset(
             attrs={"snapshot": '{"station": {"temperature": 0.02}}'}
-        )
+        ),
+        number_of_results=1,
     )
     monkeypatch.setattr(
-        qcodes.dataset, "initialised_database_at", lambda _path: nullcontext()
+        qcodes.dataset.sqlite.database,
+        "connect",
+        lambda _path: SimpleNamespace(close=lambda: None),
     )
-    monkeypatch.setattr(qcodes.dataset, "load_by_id", lambda _run_id: qcodes_dataset)
+    monkeypatch.setattr(
+        qcodes.dataset, "load_by_id", lambda _run_id, conn: qcodes_dataset
+    )
 
     loaded = data_loader._load_qcodes_xarray_dataset(db_path, 7)
 
@@ -451,38 +456,64 @@ class TestLiveRowAccumulation:
     def test_the_next_poll_asks_only_for_what_it_is_missing(self, monkeypatch):
         whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
         later = self._rows(
-            self._grid(4).isel(y=slice(2, 4)), rows_from=2, rows_written=4
+            self._grid(4).isel(y=slice(1, 4)), rows_from=1, rows_written=4
         )
         asked = self._serve(monkeypatch, [whole, later])
 
         data_loader.load_data_sync("memory://m-acc")
         loaded = data_loader.load_data_sync("memory://m-acc")
 
-        assert asked == [None, 2]
+        assert asked == [None, 1], "the last row held is asked for again"
         assert loaded.obj.sizes["y"] == self.ROWS, "the full grid is still plotted"
         assert data_loader._LIVE_ACCUM["m-acc"]["rows"] == 4
 
     def test_the_fetched_rows_land_where_they_belong(self, monkeypatch):
         whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
         fresh = self._grid(4, offset=100.0)
-        later = self._rows(fresh.isel(y=slice(2, 4)), rows_from=2, rows_written=4)
+        later = self._rows(fresh.isel(y=slice(1, 4)), rows_from=1, rows_written=4)
         self._serve(monkeypatch, [whole, later])
 
         data_loader.load_data_sync("memory://m-acc")
         loaded = data_loader.load_data_sync("memory://m-acc")
 
         values = loaded.obj["signal"].values
-        assert np.array_equal(values[:2], whole["signal"].values[:2]), "kept"
-        assert np.array_equal(values[2:4], fresh["signal"].values[2:4]), "folded in"
+        assert np.array_equal(values[:1], whole["signal"].values[:1]), "kept"
+        assert np.array_equal(values[1:4], fresh["signal"].values[1:4]), "folded in"
         assert np.isnan(values[4:]).all(), "the unmeasured tail stays empty"
+
+    def test_snapshot_read_during_rewrite_is_fetched_again(self, monkeypatch):
+        monkeypatch.setattr(data_loader, "_EMPTY_SNAPSHOT_WAIT", 0)
+        whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
+        asked = self._serve(monkeypatch, [xr.Dataset(), whole])
+
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        assert len(asked) == 2
+        assert "signal" in loaded.obj
+        assert data_loader._LIVE_ACCUM["m-acc"]["rows"] == 2
+
+    def test_snapshot_that_stays_empty_uses_cached_rows(self, monkeypatch):
+        monkeypatch.setattr(data_loader, "_EMPTY_SNAPSHOT_WAIT", 0)
+        whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
+        self._serve(monkeypatch, [whole, xr.Dataset()])
+
+        data_loader.load_data_sync("memory://m-acc")
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        assert np.array_equal(
+            loaded.obj["signal"].values[:2], whole["signal"].values[:2]
+        )
+        assert data_loader._LIVE_ACCUM["m-acc"]["rows"] == 2, (
+            "cached rows are preserved"
+        )
 
     def test_rows_from_a_differently_shaped_run_force_a_whole_refetch(
         self, monkeypatch
     ):
         whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
         mismatched = self._rows(
-            self._grid(4).isel(y=slice(2, 4)),
-            rows_from=2,
+            self._grid(4).isel(y=slice(1, 4)),
+            rows_from=1,
             rows_written=4,
             rows_total=self.ROWS + 10,
         )
@@ -491,8 +522,70 @@ class TestLiveRowAccumulation:
         data_loader.load_data_sync("memory://m-acc")
         loaded = data_loader.load_data_sync("memory://m-acc")
 
-        assert asked == [None, 2, None], "the unfoldable answer is refetched whole"
+        assert asked == [None, 1, None], "the unfoldable answer is refetched whole"
         assert loaded.obj.sizes["y"] == self.ROWS
+
+    def test_a_row_half_measured_when_fetched_is_completed_later(self, monkeypatch):
+        whole = self._grid(2)
+        whole["signal"].values[1, 1:] = np.nan
+        whole = self._rows(whole, rows_from=0, rows_written=2)
+        fresh = self._grid(3, offset=100.0)
+        later = self._rows(fresh.isel(y=slice(1, 3)), rows_from=1, rows_written=3)
+        self._serve(monkeypatch, [whole, later])
+
+        data_loader.load_data_sync("memory://m-acc")
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        np.testing.assert_array_equal(
+            loaded.obj["signal"].values[1:3], fresh["signal"].values[1:3]
+        )
+
+    def test_rows_are_folded_into_read_only_arrays(self, monkeypatch):
+        """Qimchi-Connect delivers arrays that are views of the received message."""
+
+        def read_only(ds):
+            for variable in ds.variables.values():
+                variable.values.flags.writeable = False
+            return ds
+
+        whole = read_only(self._rows(self._grid(2), rows_from=0, rows_written=2))
+        fresh = self._grid(4, offset=100.0)
+        later = read_only(
+            self._rows(fresh.isel(y=slice(1, 4)), rows_from=1, rows_written=4)
+        )
+        self._serve(monkeypatch, [whole, later])
+
+        data_loader.load_data_sync("memory://m-acc")
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        np.testing.assert_array_equal(
+            loaded.obj["signal"].values[1:4], fresh["signal"].values[1:4]
+        )
+
+    def test_a_coordinate_along_the_rows_is_folded_too(self, monkeypatch):
+        def timed(ds, written):
+            time = np.full(self.ROWS, np.nan)
+            time[:written] = np.arange(written, dtype=float)
+            return ds.assign_coords(time=("y", time))
+
+        whole = self._rows(timed(self._grid(2), 2), rows_from=0, rows_written=2)
+        fresh = timed(self._grid(4), 4)
+        later = self._rows(fresh.isel(y=slice(1, 4)), rows_from=1, rows_written=4)
+        self._serve(monkeypatch, [whole, later])
+
+        data_loader.load_data_sync("memory://m-acc")
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        np.testing.assert_array_equal(loaded.obj["time"].values[:4], [0, 1, 2, 3])
+
+    def test_what_is_returned_does_not_change_what_is_held(self, monkeypatch):
+        whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
+        self._serve(monkeypatch, [whole])
+
+        loaded = data_loader.load_data_sync("memory://m-acc")
+
+        assert loaded.obj.attrs["path"] == "memory://m-acc"
+        assert "path" not in data_loader._LIVE_ACCUM["m-acc"]["dataset"].attrs
 
     def test_a_producer_that_cannot_describe_rows_is_never_accumulated(
         self, monkeypatch
@@ -516,6 +609,71 @@ class TestLiveRowAccumulation:
             data_loader.load_data_sync(f"memory://m-{i}")
 
         assert len(data_loader._LIVE_ACCUM) == data_loader._LIVE_ACCUM_MAX
+
+    def _held(self, monkeypatch, ids, *, limit=2):
+        """Poll each measurement once with cache space for ``limit`` entries."""
+        whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
+        asked = self._serve(monkeypatch, [whole])
+        monkeypatch.setattr(data_loader, "_LIVE_ACCUM_MAX", limit)
+        for measurement_id in ids:
+            data_loader.load_data_sync(f"memory://{measurement_id}")
+        return asked
+
+    def _idle(self, *ids):
+        for measurement_id in ids:
+            data_loader._LIVE_ACCUM[measurement_id]["used"] -= 60.0
+
+    def test_measurements_still_followed_are_not_pushed_out(self, monkeypatch):
+        """Active measurements should not repeatedly fetch complete snapshots."""
+        asked = self._held(monkeypatch, ["a", "b", "c", "c", "a"])
+
+        assert list(data_loader._LIVE_ACCUM) == ["b", "a"]
+        assert asked == [None, None, None, None, 1], "only c is fetched whole"
+
+    def test_a_measurement_with_no_room_is_not_copied(self, monkeypatch):
+        whole = self._rows(self._grid(2), rows_from=0, rows_written=2)
+        self._held(monkeypatch, ["a", "b"])
+        copies = []
+        copy = xr.Dataset.copy
+
+        def counting_copy(self, deep=True, data=None):
+            copies.append(deep)
+            return copy(self, deep=deep, data=data)
+
+        monkeypatch.setattr(xr.Dataset, "copy", counting_copy)
+        data_loader.load_data_sync("memory://c")
+
+        assert True not in copies
+        assert np.array_equal(
+            data_loader._LIVE_ACCUM["a"]["dataset"]["signal"], whole["signal"], True
+        )
+
+    def test_the_least_recently_followed_measurement_makes_room(self, monkeypatch):
+        self._held(monkeypatch, ["a", "b"])
+        self._idle("a", "b")
+        data_loader.load_data_sync("memory://a")  # followed again
+
+        data_loader.load_data_sync("memory://c")
+
+        assert list(data_loader._LIVE_ACCUM) == ["a", "c"]
+
+    def test_held_measurements_are_limited_in_size(self, monkeypatch):
+        nbytes = int(self._grid(2).nbytes)
+        monkeypatch.setattr(data_loader, "_LIVE_ACCUM_MAX_BYTES", 2 * nbytes)
+        self._held(monkeypatch, ["a", "b"], limit=8)
+        self._idle("a", "b")
+
+        data_loader.load_data_sync("memory://c")
+
+        assert list(data_loader._LIVE_ACCUM) == ["b", "c"]
+
+    def test_a_measurement_too_large_to_hold_is_fetched_whole(self, monkeypatch):
+        monkeypatch.setattr(data_loader, "_LIVE_ACCUM_MAX_BYTES", 10)
+
+        asked = self._held(monkeypatch, ["a", "a"])
+
+        assert asked == [None, None]
+        assert data_loader._LIVE_ACCUM == {}
 
 
 def test_custom_provider_registration_smoke():
@@ -851,8 +1009,8 @@ async def test_finished_live_fetches_are_not_kept(monkeypatch):
     assert "m-old" not in data_loader._live_polls
     assert "m-old" in data_loader._live_poll_results
 
-    await asyncio.sleep(0.06)
-    await data_loader.load_data_async("memory://m-new")
+    # The result expires without requiring another poll.
+    await asyncio.sleep(0.1)
     assert "m-old" not in data_loader._live_poll_results
 
 

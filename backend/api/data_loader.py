@@ -24,6 +24,7 @@ import re
 import sqlite3
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -35,8 +36,11 @@ from qimchi_connect import client as live_client
 from qimchi_connect import registry as live_db
 
 # Local imports
+from . import background
 from .diagnostics import register_gauge
+from .elicit import decode_dataset as decode_elicit_dataset
 from .logger import logger
+from .qcodes_layout import drop_length_one_axes, qcodes_run_to_xarray
 
 MEMORY_PROTOCOL = "memory://"
 
@@ -130,6 +134,7 @@ def _maintenance_interval() -> float:
 
 
 _last_maintenance = 0.0
+_maintenance: Future | None = None
 _maintenance_lock = threading.Lock()
 
 # Live fetches are shared per measurement and only touched by the event loop.
@@ -142,6 +147,12 @@ register_gauge("live poll results", lambda: len(_live_poll_results))
 def _forget_live_poll(measurement_id: str, poll: "asyncio.Task[LoadedData]") -> None:
     if _live_polls.get(measurement_id) is poll:
         del _live_polls[measurement_id]
+
+
+def _expire_live_poll_result(measurement_id: str, fetched_at: float) -> None:
+    entry = _live_poll_results.get(measurement_id)
+    if entry is not None and entry[0] == fetched_at:
+        del _live_poll_results[measurement_id]
 
 
 def _live_poll_window() -> float:
@@ -159,18 +170,30 @@ def _with_own_attrs(loaded: "LoadedData") -> "LoadedData":
     return replace(loaded, obj=loaded.obj.copy(deep=False))
 
 
-def maintain_live_registry(registry=None) -> None:
-    """Run throttled live-registry maintenance."""
-    global _last_maintenance
+def maintain_live_registry(registry=None) -> Future | None:
+    """Start a due live-registry pass and return it without waiting."""
+    global _last_maintenance, _maintenance
 
     registry = registry if registry is not None else live_db
     now = time.monotonic()
     interval = _maintenance_interval()
     with _maintenance_lock:
+        if _maintenance is not None and not _maintenance.done():
+            return _maintenance
         if interval > 0 and _last_maintenance and now - _last_maintenance < interval:
-            return
+            return None
         _last_maintenance = now
+        _maintenance = background.submit(_run_live_maintenance, registry)
+        _maintenance.add_done_callback(_log_maintenance_failure)
+        return _maintenance
 
+
+def _log_maintenance_failure(future: Future) -> None:
+    if not future.cancelled() and future.exception() is not None:
+        logger.error("Live registry maintenance failed", exc_info=future.exception())
+
+
+def _run_live_maintenance(registry) -> None:
     maintenance = registry.maintain_registry(
         retention_days=7,
         # A refused localhost connection can take about two seconds on Windows.
@@ -409,11 +432,15 @@ def split_complex_variables(dataset: xr.Dataset) -> xr.Dataset:
     return split
 
 
-def _with_real_parts(loaded: LoadedData) -> LoadedData:
+def _prepared(loaded: LoadedData) -> LoadedData:
     if loaded.kind != "dataset":
         return loaded
-    split = split_complex_variables(loaded.obj)
-    return loaded if split is loaded.obj else replace(loaded, obj=split)
+    # A live measurement's arrays may be shared with the rows held for its next
+    # refresh, or with other plots polling it at the same time.
+    in_place = not loaded.source_ref.startswith(MEMORY_PROTOCOL)
+    decoded = decode_elicit_dataset(loaded.obj, in_place=in_place)
+    dataset = split_complex_variables(decoded)
+    return loaded if dataset is loaded.obj else replace(loaded, obj=dataset)
 
 
 def _load_xarray_dataset(path: Path, fmt: str) -> xr.Dataset:
@@ -1038,7 +1065,7 @@ def _open_xarray_datatree(path: Path, fmt: str) -> xr.DataTree:
 
 
 def _extract_dataset_from_datatree(dtree: Any, node_path: Optional[str]) -> xr.Dataset:
-    """Return the Dataset at a DataTree node path."""
+    """Return a DataTree node with its used coordinates and inherited attributes."""
     selected_path = node_path or "/"
     try:
         node = dtree[selected_path] if selected_path != "/" else dtree
@@ -1047,13 +1074,161 @@ def _extract_dataset_from_datatree(dtree: Any, node_path: Optional[str]) -> xr.D
             f"DataTree node not found at '{selected_path}'"
         ) from exc
 
-    dataset = getattr(node, "ds", None)
-    if dataset is None:
+    try:
+        dataset = node.to_dataset()
+        own_coords = node.to_dataset(inherit=False).coords
+    except Exception as exc:
         raise DatasetKindMismatchError(
             f"DataTree node '{selected_path}' has no dataset payload"
+        ) from exc
+
+    used_dims = {dim for var in dataset.data_vars.values() for dim in var.dims}
+    unused_inherited = [
+        name
+        for name in dataset.coords
+        if name not in own_coords and not set(dataset[name].dims) <= used_dims
+    ]
+    dataset = dataset.drop_vars(unused_inherited)
+
+    attrs: dict = {}
+    for ancestor in reversed(node.parents):
+        attrs.update(ancestor.attrs)
+    attrs.update(node.attrs)
+    dataset.attrs = attrs
+    return dataset
+
+
+def _read_json_file(path: Path) -> dict:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _zarr_has_child_groups(path: Path) -> bool:
+    root_meta = path / "zarr.json"
+    if root_meta.is_file():
+        consolidated = (
+            _read_json_file(root_meta).get("consolidated_metadata") or {}
+        ).get("metadata")
+        if isinstance(consolidated, dict):
+            return any(
+                isinstance(meta, dict) and meta.get("node_type") == "group"
+                for meta in consolidated.values()
+            )
+        return any(
+            _read_json_file(child / "zarr.json").get("node_type") == "group"
+            for child in path.iterdir()
+            if child.is_dir()
         )
 
-    return dataset
+    consolidated_v2 = path / ".zmetadata"
+    if consolidated_v2.is_file():
+        keys = _read_json_file(consolidated_v2).get("metadata") or {}
+        return any(key.endswith("/.zgroup") for key in keys)
+    return any(
+        (child / ".zgroup").is_file() for child in path.iterdir() if child.is_dir()
+    )
+
+
+def _hdf5_has_child_groups(path: Path) -> bool:
+    try:
+        import h5py
+    except ImportError:
+        return False
+    try:
+        # h5py's low-level calls cost a quarter less than its File API here,
+        # which adds up over a folder of thousands of files.
+        with h5py.File(path, "r", locking=False) as handle:
+            names: list[bytes] = []
+            handle.id.links.iterate(names.append)
+            return any(
+                h5py.h5o.get_info(handle.id, name).type == h5py.h5o.TYPE_GROUP
+                for name in names
+            )
+    except OSError:
+        # netCDF3 files are not HDF5 and cannot hold groups.
+        return False
+
+
+def _hdf5_text(value: Any) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
+def _netcdf4_datatree_nodes(path: Path) -> Optional[list[dict[str, Any]]]:
+    """List netCDF-4 groups from HDF5 metadata without opening the DataTree."""
+    import h5py
+
+    with h5py.File(path, "r", locking=False) as handle:
+        if "_NCProperties" not in handle.attrs:
+            return None
+        nodes: list[dict[str, Any]] = []
+        pending: list[tuple[str, Any]] = [("/", handle)]
+        while pending:
+            node_path, group = pending.pop(0)
+            variables: list[str] = []
+            coordinates = set(_hdf5_text(group.attrs.get("coordinates", "")).split())
+            for name, item in group.items():
+                if isinstance(item, h5py.Group):
+                    pending.append((f"{node_path.rstrip('/')}/{name}", item))
+                elif _hdf5_text(item.attrs.get("CLASS", "")) != "DIMENSION_SCALE":
+                    variables.append(name)
+                    coordinates.update(
+                        _hdf5_text(item.attrs.get("coordinates", "")).split()
+                    )
+            nodes.append(
+                {
+                    "path": node_path,
+                    "name": "root" if node_path == "/" else node_path.rsplit("/", 1)[1],
+                    "has_dataset": any(v not in coordinates for v in variables),
+                }
+            )
+        return nodes
+
+
+def has_datatree_groups(path: str | Path, fmt: Optional[str] = None) -> bool:
+    """Check container metadata for groups below the root."""
+    path = Path(path)
+    fmt = fmt or _detect_filesystem_format(path)
+    try:
+        if fmt == "zarr":
+            return _zarr_has_child_groups(path)
+        if fmt in {"netcdf", "hdf5"}:
+            return _hdf5_has_child_groups(path)
+    except OSError:
+        pass
+    return False
+
+
+def sole_data_group(nodes: list[dict[str, Any]]) -> Optional[str]:
+    """Return the only group holding data, when the root holds none."""
+    groups = [str(n.get("path") or "/") for n in nodes if n.get("has_dataset")]
+    return groups[0] if len(groups) == 1 and groups[0] != "/" else None
+
+
+def _sole_datatree_group(dataset: xr.Dataset, path: Path, fmt: str) -> Optional[str]:
+    """Return the only populated group when a DataTree root is empty.
+
+    Returns ``None`` when *dataset* is not an empty DataTree root. A tree with
+    one populated group opens that group directly from its bare path.
+
+    Raises:
+        DatasetKindMismatchError: If the tree has several populated groups.
+    """
+    if dataset.data_vars or not has_datatree_groups(path, fmt):
+        return None
+    group = sole_data_group(list_datatree_nodes(path))
+    if group is not None:
+        return f"{path}#dt_path={group}"
+    raise DatasetKindMismatchError(
+        f"'{path.name}' keeps its data in groups (an xarray DataTree), so there "
+        "is nothing to plot at its top level. Open it in the Explorer and "
+        "choose one of its groups."
+    )
 
 
 def list_datatree_nodes(ref: str | Path) -> list[dict[str, Any]]:
@@ -1064,6 +1239,13 @@ def list_datatree_nodes(ref: str | Path) -> list[dict[str, Any]]:
         raise DatasetResolutionError(f"DataTree path does not exist: {path}")
 
     fmt = _detect_filesystem_format(path)
+    if fmt in {"netcdf", "hdf5"}:
+        try:
+            nodes = _netcdf4_datatree_nodes(path)
+        except (ImportError, OSError):
+            nodes = None
+        if nodes is not None:
+            return nodes
     dtree = _open_xarray_datatree(path, fmt)
     try:
         subtree = getattr(dtree, "subtree", None)
@@ -1074,8 +1256,8 @@ def list_datatree_nodes(ref: str | Path) -> list[dict[str, Any]]:
             node_name = str(getattr(node, "name", "") or "")
             if not node_name:
                 node_name = "root" if node_path == "/" else Path(node_path).name
-            node_ds = getattr(node, "ds", None)
-            has_dataset = node_ds is not None
+            # Every node has a (possibly empty) dataset; only data makes it plottable.
+            has_dataset = len(node.data_vars) > 0
             out.append(
                 {
                     "path": node_path,
@@ -1113,6 +1295,14 @@ def _read_qcodes_sqlite(path: Path, query: str) -> list[tuple]:
     raise last if last else RuntimeError(f"Could not read {path}")
 
 
+def qcodes_run_id(ref: str) -> Optional[int]:
+    """Return the run ID from a QCoDeS reference, if present."""
+    try:
+        return _parse_qcodes_reference(ref)[1]
+    except DataLoaderError:
+        return None
+
+
 def _get_latest_qcodes_run_id(db_path: Path) -> int:
     """Return the latest run ID in a QCoDeS SQLite database."""
     try:
@@ -1135,15 +1325,19 @@ def list_qcodes_runs(db_path: str | Path) -> list[dict[str, Any]]:
     if not path.exists() or not path.is_file():
         raise DatasetResolutionError(f"QCoDeS database file not found: {path}")
 
+    query = """
+        SELECT run_id, name, result_table_name, run_timestamp{guid}
+        FROM runs
+        ORDER BY run_id DESC
+    """
     try:
-        rows = _read_qcodes_sqlite(
-            path,
-            """
-            SELECT run_id, name, result_table_name, run_timestamp
-            FROM runs
-            ORDER BY run_id DESC
-            """,
-        )
+        try:
+            rows = _read_qcodes_sqlite(path, query.format(guid=", guid"))
+        except sqlite3.OperationalError:
+            # Not every SQLite file with a runs table is from QCoDeS.
+            rows = [
+                (*row, None) for row in _read_qcodes_sqlite(path, query.format(guid=""))
+            ]
     except Exception as exc:
         raise DatasetResolutionError(
             f"Failed to read runs from QCoDeS DB '{path}': {exc}"
@@ -1151,13 +1345,14 @@ def list_qcodes_runs(db_path: str | Path) -> list[dict[str, Any]]:
 
     runs: list[dict[str, Any]] = []
     for row in rows:
-        run_id, name, result_table_name, run_timestamp = row
+        run_id, name, result_table_name, run_timestamp, guid = row
         runs.append(
             {
                 "run_id": int(run_id),
                 "name": name,
                 "result_table_name": result_table_name,
                 "run_timestamp": run_timestamp,
+                "guid": guid,
             }
         )
     return runs
@@ -1166,16 +1361,33 @@ def list_qcodes_runs(db_path: str | Path) -> list[dict[str, Any]]:
 def _load_qcodes_xarray_dataset(db_path: Path, run_id: int) -> xr.Dataset:
     """Load a QCoDeS run as an xarray dataset."""
     try:
-        from qcodes.dataset import initialised_database_at, load_by_id
+        from qcodes.dataset import load_by_id
+        from qcodes.dataset.sqlite.database import connect
     except Exception as exc:
         raise MissingBackendDependencyError(
             f"QCoDeS is required to load sqlite datasets: {exc}"
         ) from exc
 
     try:
-        with initialised_database_at(str(db_path)):
-            qcodes_dataset = load_by_id(run_id)
-            dataset = qcodes_dataset.to_xarray_dataset()
+        # Not initialised_database_at: it sets the database for the whole
+        # process, so runs loaded in parallel could come from the wrong file.
+        conn = connect(db_path)
+        try:
+            qcodes_dataset = load_by_id(run_id, conn=conn)
+            try:
+                dataset = qcodes_run_to_xarray(qcodes_dataset)
+            except Exception:
+                logger.warning(
+                    "Could not lay out QCoDeS run_id=%s by its sweeps; "
+                    "using QCoDeS' own conversion",
+                    run_id,
+                    exc_info=True,
+                )
+                dataset = qcodes_dataset.to_xarray_dataset()
+            # Store the result count separately from run metadata.
+            dataset.attrs["qimchi_qcodes_records"] = qcodes_dataset.number_of_results
+        finally:
+            conn.close()
     except Exception as exc:
         raise DatasetResolutionError(
             f"Failed to load QCoDeS run_id={run_id} from '{db_path}': {exc}"
@@ -1222,16 +1434,50 @@ def _note_ws_failure(measurement_id: str, info: Dict[str, Any], exc: Exception) 
         _WS_DISOWNED[measurement_id] = info.get("started_at")
 
 
-# Per-measurement snapshots used to fetch only newly completed rows.
-# Keep at most two because each entry contains the full measurement.
+# Full snapshots used to accumulate newly measured rows, ordered from least to
+# most recently used. Limits on their number and total size bound memory use.
 _LIVE_ACCUM: Dict[str, Dict[str, Any]] = {}
-_LIVE_ACCUM_MAX = 2
+_LIVE_ACCUM_MAX = 8
+_LIVE_ACCUM_MAX_BYTES = 512 * 1024 * 1024
+# A measurement fetched more recently than this is still being followed.
+_LIVE_ACCUM_IDLE = 10.0
+_LIVE_ACCUM_LOCK = threading.Lock()
 register_gauge("live buffers", lambda: len(_LIVE_ACCUM))
+register_gauge(
+    "live buffer MB",
+    lambda: round(sum(e["nbytes"] for e in list(_LIVE_ACCUM.values())) / 2**20),
+)
 
 
 def forget_live_rows(measurement_id: str) -> None:
     """Drop a measurement's accumulated rows."""
+    with _LIVE_ACCUM_LOCK:
+        _LIVE_ACCUM.pop(measurement_id, None)
+
+
+def _room_for_live_rows(measurement_id: str, nbytes: int) -> bool:
+    """
+    Evict idle snapshots until a snapshot of ``nbytes`` bytes fits.
+
+    Call this function while holding ``_LIVE_ACCUM_LOCK``.
+
+    """
     _LIVE_ACCUM.pop(measurement_id, None)
+    if nbytes > _LIVE_ACCUM_MAX_BYTES:
+        return False
+    held = sum(entry["nbytes"] for entry in _LIVE_ACCUM.values())
+    now = time.monotonic()
+    while _LIVE_ACCUM and (
+        len(_LIVE_ACCUM) >= _LIVE_ACCUM_MAX or held + nbytes > _LIVE_ACCUM_MAX_BYTES
+    ):
+        oldest_id, oldest = next(iter(_LIVE_ACCUM.items()))
+        # Evicting an active measurement would force both measurements to fetch
+        # complete snapshots on every refresh. Do not cache the newcomer instead.
+        if now - oldest["used"] < _LIVE_ACCUM_IDLE:
+            return False
+        del _LIVE_ACCUM[oldest_id]
+        held -= oldest["nbytes"]
+    return True
 
 
 def _remember_live_rows(
@@ -1239,19 +1485,29 @@ def _remember_live_rows(
 ) -> xr.Dataset:
     """Cache a full snapshot when its producer supports row requests."""
     rows = dataset.encoding.get("qimchi_connect_rows") or {}
-    if not rows.get("append_dim"):
-        forget_live_rows(measurement_id)
+    if not dataset.data_vars:
         return dataset
+    nbytes = int(dataset.nbytes)
+    with _LIVE_ACCUM_LOCK:
+        if not rows.get("append_dim") or not _room_for_live_rows(
+            measurement_id, nbytes
+        ):
+            _LIVE_ACCUM.pop(measurement_id, None)
+            return dataset
 
-    while len(_LIVE_ACCUM) >= _LIVE_ACCUM_MAX and measurement_id not in _LIVE_ACCUM:
-        _LIVE_ACCUM.pop(next(iter(_LIVE_ACCUM)))
-    _LIVE_ACCUM[measurement_id] = {
-        "dataset": dataset,
-        "dim": rows["append_dim"],
-        "rows": int(rows.get("rows_written", 0)),
-        "started_at": info.get("started_at"),
-    }
-    return dataset
+    # Qimchi-Connect returns read-only views of the message. Copy them so later
+    # rows can be written into the accumulated snapshot.
+    held = dataset.copy(deep=True)
+    with _LIVE_ACCUM_LOCK:
+        _LIVE_ACCUM[measurement_id] = {
+            "dataset": held,
+            "dim": rows["append_dim"],
+            "rows": int(rows.get("rows_written", 0)),
+            "started_at": info.get("started_at"),
+            "nbytes": nbytes,
+            "used": time.monotonic(),
+        }
+    return held.copy(deep=False)
 
 
 def _merge_live_rows(
@@ -1279,15 +1535,23 @@ def _merge_live_rows(
     if int(rows.get("rows_total", -1)) != int(base.sizes[dim]):
         return None
 
-    stop = int(rows.get("rows_written", start))
-    for name, var in dataset.data_vars.items():
-        if name not in base.data_vars:
-            return None
-        if stop > start:
-            base[name].values[start:stop] = var.transpose(*base[name].dims).values
+    if any(name not in base.data_vars for name in dataset.data_vars):
+        return None
 
-    cached["rows"] = stop
-    base.encoding["qimchi_connect_rows"] = rows
+    stop = int(rows.get("rows_written", start))
+    if int(dataset.sizes.get(dim, 0)) != max(stop - start, 0):
+        return None
+    with _LIVE_ACCUM_LOCK:
+        if stop > start:
+            for name, var in dataset.variables.items():
+                if name in base.indexes or dim not in var.dims or name not in base:
+                    continue
+                target = base.variables[name]
+                target[{dim: slice(start, stop)}] = var.transpose(*target.dims).values
+        base.attrs.update(dataset.attrs)
+        cached["rows"] = stop
+        base.encoding["qimchi_connect_rows"] = rows
+        merged = base.copy(deep=False)
     logger.debug(
         "[live] %s: folded rows %d:%d of %s",
         measurement_id,
@@ -1295,15 +1559,53 @@ def _merge_live_rows(
         stop,
         rows.get("rows_total"),
     )
-    return base
+    return merged
+
+
+_EMPTY_SNAPSHOT_RETRIES = 3
+_EMPTY_SNAPSHOT_WAIT = 0.05
+
+
+def _fetch_live_snapshot(measurement_id: str, ws_url: Any, **extra: Any) -> xr.Dataset:
+    """
+    Fetch a snapshot, retrying briefly if it has no variables.
+
+    Qanary sometimes empties its in-memory store before rewriting it.
+    Qimchi-Connect 0.4.1 and older may return an empty snapshot during this
+    interval.
+
+    """
+    dataset = live_client.open_live_measurement_sync(
+        measurement_id, ws_url=ws_url, **extra
+    )
+    for _ in range(_EMPTY_SNAPSHOT_RETRIES):
+        if dataset.data_vars:
+            break
+        time.sleep(_EMPTY_SNAPSHOT_WAIT)
+        dataset = live_client.open_live_measurement_sync(
+            measurement_id, ws_url=ws_url, **extra
+        )
+    return dataset
+
+
+def _held_live_snapshot(measurement_id: str) -> Optional[xr.Dataset]:
+    with _LIVE_ACCUM_LOCK:
+        cached = _LIVE_ACCUM.get(measurement_id)
+        return cached["dataset"].copy(deep=False) if cached else None
 
 
 def _live_since_rows(measurement_id: str, info: Dict[str, Any]) -> Optional[int]:
-    """Return the first uncached row for this registration."""
-    cached = _LIVE_ACCUM.get(measurement_id)
-    if cached is None or cached.get("started_at") != info.get("started_at"):
-        return None
-    return cached["rows"] or None
+    """Return the row to fetch from for this registration."""
+    with _LIVE_ACCUM_LOCK:
+        cached = _LIVE_ACCUM.pop(measurement_id, None)
+        if cached is None:
+            return None
+        if cached.get("started_at") != info.get("started_at"):
+            return None
+        cached["used"] = time.monotonic()
+        _LIVE_ACCUM[measurement_id] = cached
+        # Refetch the last row because it may have been incomplete.
+        return max(cached["rows"] - 1, 0) or None
 
 
 class LiveMemoryProvider:
@@ -1368,18 +1670,32 @@ class LiveMemoryProvider:
             forget_live_rows(measurement_id)
 
         disk_path = self.resolve_disk_path(ref)
-        path = Path(disk_path)
-        if not path.exists():
-            raise DatasetResolutionError(
-                f"Resolved disk path does not exist for {measurement_id}: {path}"
-            )
-        fmt = _detect_filesystem_format(path)
-        dataset = _load_xarray_dataset(path, fmt)
-        dataset, fmt = _prepare_quantify_dataset(dataset, fmt)
+        if "#" in disk_path:
+            # Load a specific group, such as a measurement in an Elicit file.
+            loaded = _select_provider(disk_path).load_sync(disk_path)
+            if loaded.kind != "dataset":
+                raise DatasetKindMismatchError(
+                    f"Disk path of {measurement_id} is not a dataset: {disk_path}"
+                )
+            dataset, fmt, actual_path = loaded.obj, loaded.format, disk_path
+        else:
+            path = Path(disk_path)
+            if not path.exists():
+                raise DatasetResolutionError(
+                    f"Resolved disk path does not exist for {measurement_id}: {path}"
+                )
+            fmt = _detect_filesystem_format(path)
+            dataset = _load_xarray_dataset(path, fmt)
+            actual_path = _sole_datatree_group(dataset, path, fmt)
+            if actual_path is not None:
+                dataset = DataTreeProvider().load_sync(actual_path).obj
+            else:
+                dataset, fmt = _prepare_quantify_dataset(dataset, fmt)
+                actual_path = str(path)
         _annotate_dataset(
             dataset,
             source_ref=ref,
-            actual_path=str(path),
+            actual_path=actual_path,
             loaded_from="disk",
             measurement_id=measurement_id,
             measurement_live_status=info.get("live_status"),
@@ -1389,7 +1705,7 @@ class LiveMemoryProvider:
             kind="dataset",
             obj=dataset,
             source_ref=ref,
-            actual_path=str(path),
+            actual_path=actual_path,
             format=fmt,
             loaded_from="disk",
             metadata={
@@ -1420,13 +1736,21 @@ class LiveMemoryProvider:
                 # Older producers never create a row cache, so they receive no
                 # start_row parameter.
                 extra = {"since_rows": since_rows} if since_rows else {}
-                dataset = live_client.open_live_measurement_sync(
-                    measurement_id, ws_url=ws_url, **extra
+                dataset = _fetch_live_snapshot(measurement_id, ws_url, **extra)
+                held = (
+                    None if dataset.data_vars else _held_live_snapshot(measurement_id)
                 )
-                merged = _merge_live_rows(
-                    measurement_id, info, dataset, _LIVE_ACCUM.get(measurement_id)
+                merged = (
+                    None
+                    if held is not None
+                    else _merge_live_rows(
+                        measurement_id, info, dataset, _LIVE_ACCUM.get(measurement_id)
+                    )
                 )
-                if merged is not None:
+                if held is not None:
+                    # Keep showing the last snapshot until the next refresh.
+                    dataset = held
+                elif merged is not None:
                     dataset = merged
                 else:
                     if since_rows and (
@@ -1434,9 +1758,7 @@ class LiveMemoryProvider:
                     ).get("rows_from"):
                         # Rows that cannot be folded into what is held: start
                         # again from a whole snapshot rather than plot a gap.
-                        dataset = live_client.open_live_measurement_sync(
-                            measurement_id, ws_url=ws_url
-                        )
+                        dataset = _fetch_live_snapshot(measurement_id, ws_url)
                     dataset = _remember_live_rows(measurement_id, info, dataset)
                 source = dataset.encoding.get("qimchi_connect_source", {})
                 fmt = source.get("source_format", "live")
@@ -1500,7 +1822,12 @@ class LiveMemoryProvider:
 
         # One cancelled caller must not cancel the shared fetch.
         loaded = await asyncio.shield(poll)
-        _live_poll_results[measurement_id] = (time.monotonic(), loaded)
+        fetched_at = time.monotonic()
+        _live_poll_results[measurement_id] = (fetched_at, loaded)
+        # Expire the result when its reuse window closes, even without another poll.
+        asyncio.get_running_loop().call_later(
+            window, _expire_live_poll_result, measurement_id, fetched_at
+        )
         return _with_own_attrs(loaded)
 
     async def _fetch(self, ref: str) -> LoadedData:
@@ -1610,6 +1937,9 @@ class NetcdfHdf5Provider:
 
         fmt = _detect_filesystem_format(path)
         dataset = _load_xarray_dataset(path, fmt)
+        group_ref = _sole_datatree_group(dataset, path, fmt)
+        if group_ref is not None:
+            return DataTreeProvider().load_sync(group_ref)
         dataset, fmt = _prepare_quantify_dataset(dataset, fmt)
         _annotate_dataset(
             dataset,
@@ -1673,7 +2003,9 @@ class DataTreeProvider:
         fmt = _detect_filesystem_format(path)
         dtree = _open_xarray_datatree(path, fmt)
         try:
-            dataset = _extract_dataset_from_datatree(dtree, node_path)
+            dataset = drop_length_one_axes(
+                _extract_dataset_from_datatree(dtree, node_path)
+            ).load()
             _annotate_dataset(
                 dataset,
                 source_ref=ref,
@@ -1696,7 +2028,7 @@ class DataTreeProvider:
                 close_fn()
 
     async def load_async(self, ref: str) -> LoadedData:
-        return self.load_sync(ref)
+        return await asyncio.to_thread(self.load_sync, ref)
 
 
 class FilesystemXarrayProvider:
@@ -1732,6 +2064,9 @@ class FilesystemXarrayProvider:
             )
 
         dataset = _load_xarray_dataset(path, fmt)
+        group_ref = _sole_datatree_group(dataset, path, fmt)
+        if group_ref is not None:
+            return DataTreeProvider().load_sync(group_ref)
         dataset, fmt = _prepare_quantify_dataset(dataset, fmt)
         _annotate_dataset(
             dataset,
@@ -1969,12 +2304,12 @@ def resolve_to_disk_path(ref: str) -> str:
 
 def load_data_sync(ref: str) -> LoadedData:
     provider = _select_provider(ref)
-    return _with_real_parts(provider.load_sync(ref))
+    return _prepared(provider.load_sync(ref))
 
 
 async def load_data_async(ref: str) -> LoadedData:
     provider = _select_provider(ref)
-    return _with_real_parts(await provider.load_async(ref))
+    return _prepared(await provider.load_async(ref))
 
 
 def load_dataset_sync(ref: str) -> xr.Dataset:

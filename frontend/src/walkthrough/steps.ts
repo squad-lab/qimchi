@@ -9,6 +9,7 @@ import {
   type DemoFiles,
   type LiveDemo,
 } from "../services/demoAPI";
+import { usePlotPanelStore, type PlotPanelKind } from "../stores/plotPanelStore";
 import { usePlotStore } from "../stores/plotStore";
 import { useSidebarStore } from "../stores/sidebarStore";
 import { detectDatasetKind } from "../utils/datasetPaths";
@@ -88,24 +89,25 @@ const lastOf = (selector: string) => {
   return all.length ? all[all.length - 1] : null;
 };
 
-const plotAction = (plot: PlotConfiguration | undefined, action: string) => {
+const plotAction = (
+  plot: PlotConfiguration | undefined,
+  action: string,
+  detail: Record<string, unknown> = {},
+) => {
   if (!plot) return;
   window.dispatchEvent(
-    new CustomEvent("plot-shortcut-action", { detail: { id: plot.id, action } }),
+    new CustomEvent("plot-shortcut-action", { detail: { id: plot.id, action, ...detail } }),
   );
 };
 
-// Retry until the plot registers its shortcut listener and opens the panel.
-const openPanel = async (
-  plot: PlotConfiguration | undefined,
-  action: "open-filters" | "open-appearance",
-) => {
-  const panel = action === "open-filters" ? "filters-panel" : "appearance-panel";
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    plotAction(plot, action);
-    await new Promise((resolve) => window.setTimeout(resolve, 250));
-    if (document.querySelector(`[data-tour="${panel}"]`)) return;
-  }
+const openPanel = (plot: PlotConfiguration | undefined, kind: PlotPanelKind) => {
+  if (plot) usePlotPanelStore.getState().openPanel(kind, plot.id);
+};
+
+// Return the panel to this plot if the user moved it during the step.
+const keepPanelOn = (plot: PlotConfiguration | undefined, kind: PlotPanelKind) => {
+  const shown = usePlotPanelStore.getState().open[kind];
+  if (plot && shown && shown !== plot.id) openPanel(plot, kind);
 };
 
 const closePlotPanels = () => {
@@ -115,6 +117,11 @@ const closePlotPanels = () => {
 const logoHeatmap = (ctx: StepContext) => plotsOf(ctx, ctx.demo?.logo, "HeatMap")[0];
 const logoLinePlot = (ctx: StepContext) => plotsOf(ctx, ctx.demo?.logo, "LinePlot")[0];
 const revealHeatmap = (ctx: StepContext) => plotsOf(ctx, ctx.demo?.reveal, "HeatMap")[0];
+const liveHeatmap = (ctx: StepContext) => plotsOf(ctx, ctx.live?.path, "HeatMap")[0];
+
+const isFollowingNewestLine = () =>
+  document.querySelector('button[aria-label="Follow the newest line"][aria-pressed="true"]') !==
+  null;
 
 const basketItemFor = (ctx: StepContext, path: string | undefined) =>
   path ? (ctx.bridge.basketItems?.() ?? []).find((item) => samePath(item.path, path)) : undefined;
@@ -279,7 +286,7 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     side: "left",
     body: () => `
       <p>Hover over the plot. A column of tools appears on its right.</p>
-      <p>Click the Swiss knife to open the <strong>Filters</strong> menu.</p>`,
+      <p>Click the Swiss knife to open the <strong>Filters</strong> menu, or press F.</p>`,
     done: () => lastOf('[data-tour="filters-panel"]') !== null,
     back: closePlotPanels,
   },
@@ -297,12 +304,20 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
       )}`,
     back: (ctx) => {
       plotAction(logoHeatmap(ctx), "reset-plot");
-      void openPanel(logoHeatmap(ctx), "open-filters");
+      openPanel(logoHeatmap(ctx), "filters");
     },
+    repair: (ctx) => keepPanelOn(logoHeatmap(ctx), "filters"),
     done: (ctx) =>
       (plotState(logoHeatmap(ctx))?.applied_filters ?? []).some((filter) =>
         filter.name.startsWith("diff"),
       ),
+    action: {
+      label: "Do it for me",
+      run: (ctx) =>
+        plotAction(logoHeatmap(ctx), "apply-filters", {
+          filters: [{ name: "diff_x", options: {} }],
+        }),
+    },
   },
   {
     id: "open-appearance",
@@ -313,7 +328,7 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     body: () => `
       <p>Just above the Swiss knife is a palette. It opens <strong>Appearance</strong>, where you
       change how this plot looks.</p>
-      <p>Give it a click.</p>`,
+      <p>Click it, or press A.</p>`,
     done: () => lastOf('[data-tour="appearance-panel"]') !== null,
     back: closePlotPanels,
   },
@@ -323,13 +338,18 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     target: () => lastOf('[data-tour="appearance-panel"]'),
     side: "right",
     body: () => `
-      <p>Pick another colour scale, such as Balance or Cividis. Hover over one to preview it.</p>
+      <p>Pick another color scale, such as Balance or Cividis. Hover over one to preview it.</p>
       <p>You can also flip <strong>Reverse</strong>, or try the X-Axis and Y-Axis tabs.</p>
       ${tip(
         "This plot only",
         "<p>Changes here apply to this plot. To change the defaults for every plot, use Settings, the gear on the left.</p>",
+      )}
+      ${tip(
+        "Color range",
+        "<p>To set the range represented by the colors, press Z to open the color histogram beside the plot, then drag its handles.</p>",
       )}`,
-    back: (ctx) => void openPanel(logoHeatmap(ctx), "open-appearance"),
+    back: (ctx) => openPanel(logoHeatmap(ctx), "appearance"),
+    repair: (ctx) => keepPanelOn(logoHeatmap(ctx), "appearance"),
     done: (ctx) => Object.keys(plotState(logoHeatmap(ctx))?.appearance_overrides ?? {}).length > 0,
   },
   {
@@ -419,6 +439,23 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
       )}`,
   },
   {
+    id: "live-follow",
+    title: "Follow the newest line",
+    target: (ctx) => plotTile(liveHeatmap(ctx)),
+    side: "left",
+    body: () => `
+      <p>LineCut displays one row or column of a heat map as a line plot. During a live measurement,
+      it can automatically follow the newest line.</p>
+      <p>On the live heat map, click <strong>LineCut</strong> in the column of tools on its right,
+      or press Shift+X. Then click the follow button at the top of the LineCut card.</p>`,
+    done: isFollowingNewestLine,
+    back: (ctx) => plotAction(liveHeatmap(ctx), "leave-linecut"),
+    action: {
+      label: "Do it for me",
+      run: (ctx) => plotAction(liveHeatmap(ctx), "follow-newest-line"),
+    },
+  },
+  {
     id: "your-code",
     title: "Plot your own measurements live",
     wide: true,
@@ -502,8 +539,9 @@ with live_measurement(
       way to the right.</p>`,
     back: (ctx) => {
       plotAction(revealHeatmap(ctx), "reset-plot");
-      void openPanel(revealHeatmap(ctx), "open-filters");
+      openPanel(revealHeatmap(ctx), "filters");
     },
+    repair: (ctx) => keepPanelOn(revealHeatmap(ctx), "filters"),
     done: (ctx) => (plotState(revealHeatmap(ctx))?.slider_settings?.reveal?.value ?? 0) >= 1,
   },
   {
@@ -515,13 +553,15 @@ with live_measurement(
     body: (ctx) => `
       <p>That's the end of the tour. Thanks for sticking with it!</p>
       ${tip(
-        "There's plenty more to find",
+        "More to explore",
         `<ul>
-          <li>Linecuts through heat maps</li>
-          <li>Notes on every measurement</li>
-          <li>Exporting plots as images</li>
-          <li>Custom tags and hearts for your measurements</li>
-          <li>Keyboard shortcuts for most things</li>
+          <li>Filters for finding edges, lines, and frequencies, including FFT and Sobel Edges</li>
+          <li>Copying filters or appearance between plots: Shift-click the Swiss knife or palette,
+          then click the other plot</li>
+          <li>Plot setups for reusing a set of plots with other measurements</li>
+          <li>Averaging over a slider dimension, for example across repeated sweeps</li>
+          <li>Measurement notes, including plots sent to them</li>
+          <li>Tags, favorites, and keyboard shortcuts for common actions</li>
         </ul>`,
       )}
       <p><strong>Help</strong> (Shift+H) covers all of it. You can take this walkthrough again

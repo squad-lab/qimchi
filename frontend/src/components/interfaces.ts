@@ -2,6 +2,7 @@
  * Centralized shared interfaces for components
  **/
 
+import type { AxisUnitMeta } from "../utils/engineeringFormat";
 import type { PlotMarker } from "../utils/plotMarkers";
 
 export interface FilterSettings {
@@ -27,6 +28,7 @@ export interface FilterSettings {
   normalize?: {
     enabled: boolean;
     axis: string; // "x", "y", "z"
+    method?: "max" | "zscore";
   };
   gamma_corr?: {
     enabled: boolean;
@@ -67,6 +69,34 @@ export interface FilterSettings {
   rotate?: {
     enabled: boolean;
     angle: number;
+  };
+  butterworth?: {
+    enabled: boolean;
+    kind: "lowpass" | "highpass";
+    /** Fraction of the highest frequency the steps can show. */
+    cutoff: number;
+    order: number;
+    axis: "x" | "y" | "both";
+  };
+  fft?: {
+    enabled: boolean;
+    axis: "x" | "y" | "both";
+    window: "hann" | "none";
+    remove_mean: boolean;
+  };
+  sobel?: {
+    enabled: boolean;
+    direction: "magnitude" | "x" | "y";
+  };
+  radon?: {
+    enabled: boolean;
+    show: "lines" | "sinogram";
+    lines: number;
+  };
+  structure_tensor?: {
+    enabled: boolean;
+    show: "orientation" | "coherence";
+    sigma: number;
   };
   r_in_correction?: {
     enabled: boolean;
@@ -125,6 +155,9 @@ export interface PlotPersistentState {
   linecut_markers?: Record<string, PlotMarker[]>;
 }
 
+/** A reduction applied across a slider dimension instead of selecting one value. */
+export type SliderReduction = "mean" | "std";
+
 // Plot configuration used across hooks/components
 export interface SliderConfig {
   min: number;
@@ -133,6 +166,10 @@ export interface SliderConfig {
   value: number;
   /** Labels indexed by `value` when a dimension has no numeric coordinates. */
   labels?: string[];
+  /** Absent when the slider picks one value. */
+  mode?: SliderReduction;
+  /** The dimension's unit, for showing values with SI prefixes. */
+  unit?: AxisUnitMeta & { label?: string };
 }
 
 /** Endpoints and optional sample count for a heat-map line cut. */
@@ -208,5 +245,9 @@ export interface AttrData {
    * coordinate order.
    */
   variable_independents?: Record<string, string[]>;
+  /** Dimensions associated with each independent. */
+  independent_dimensions?: Record<string, string[]>;
+  /** Coordinate-free dimensions plotted by position. */
+  unlabelled_dimensions?: string[];
   [key: string]: string | string[] | number | boolean | Record<string, string[]> | undefined;
 }

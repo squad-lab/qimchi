@@ -21,9 +21,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from plotly import graph_objects as go
 
-from .data_loader import resolve_to_disk_path
-
 # Local imports
+from . import background
+from .data_loader import qcodes_run_id, resolve_to_disk_path
 from .diagnostics import register_gauge, sampler
 from .export_render import (
     PLOTLY_DEFAULT_HEIGHT,
@@ -155,6 +155,8 @@ def _add_export_info_footer(
                 "independents",
                 "dependents",
                 "variable_independents",
+                "independent_dimensions",
+                "unlabelled_dimensions",
                 "Size",
                 "size",
             ):
@@ -257,6 +259,12 @@ def _cleanup_old_tasks() -> None:
                 pass
     if to_remove:
         logger.debug(f"Cleaned up {len(to_remove)} old export tasks")
+
+
+def _run_suffix(fpath: str) -> str:
+    """Add a QCoDeS run ID to export filenames."""
+    run_id = qcodes_run_id(fpath)
+    return f"_run{run_id}" if run_id is not None else ""
 
 
 def _export_plot_images_sync(
@@ -366,7 +374,7 @@ def _export_plot_images_sync(
     base_width, base_height = (
         (PLOTLY_DEFAULT_WIDTH, PLOTLY_DEFAULT_HEIGHT) if export_pool else (1920, 1080)
     )
-    export_meta = _library_metadata(dataset_path, dataset_uuid)
+    export_meta = _library_metadata(dataset_path)
     custom_tags = export_meta.get("tags", [])
     _add_export_info_footer(
         fig,
@@ -528,6 +536,7 @@ async def _run_export_task(
     applied_filters: list[Dict] | None = None,
     measurement_info: Dict | None = None,
     options: ExportSettings | None = None,
+    name_suffix: str = "",
 ) -> None:
     """
     Background task to run export in executor.
@@ -535,11 +544,7 @@ async def _run_export_task(
     """
     try:
         logger.info(f"Starting export task {task_id}")
-        loop = asyncio.get_event_loop()
-
-        # Run the blocking export function in executor
-        result = await loop.run_in_executor(
-            None,  # Use default executor
+        result = await background.run(
             _export_plot_images_sync,
             plot_json,
             disk_fpath,
@@ -548,17 +553,17 @@ async def _run_export_task(
             applied_filters,
             measurement_info,
             options,
+            name_suffix,
         )
 
-        # Update task status
+        # Copy first: a completed task without saved_to is fetched by the browser.
+        await background.run(_save_to_desktop, task_id, result, options)
         _export_tasks[task_id]["status"] = "completed"
         _export_tasks[task_id]["result"] = result
         _export_tasks[task_id]["zip_path"] = result["zip_path"]
         _export_tasks[task_id]["zip_filename"] = result["zip_filename"]
         logger.info(f"Export task {task_id} completed successfully")
-        await asyncio.to_thread(sampler.snapshot, "after export")
-
-        _save_to_desktop(task_id, result, options)
+        background.submit(sampler.snapshot, "after export")
 
     except Exception as e:
         logger.error(f"Export task {task_id} failed: {e}", exc_info=True)
@@ -609,7 +614,7 @@ def _export_many_plot_images_sync(
             plot.get("applied_filters") or [],
             plot.get("measurement_info") or {},
             options,
-            name_suffix=f"_{index:02d}",
+            name_suffix=f"{_run_suffix(plot['fpath'])}_{index:02d}",
         )
 
     workers = max(1, min(len(plots), os.cpu_count() or 1, 8))
@@ -664,9 +669,10 @@ async def _run_batch_export_task(
 ) -> None:
     try:
         logger.info(f"Starting batch export task {task_id} for {len(plots)} plots")
-        result = await asyncio.to_thread(
+        result = await background.run(
             _export_many_plot_images_sync, plots, export_pool, options
         )
+        await background.run(_save_to_desktop, task_id, result, options)
         task = _export_tasks[task_id]
         task.update(
             status="completed",
@@ -675,8 +681,7 @@ async def _run_batch_export_task(
             zip_filename=result["zip_filename"],
         )
         logger.info(f"Batch export task {task_id} completed")
-        await asyncio.to_thread(sampler.snapshot, "after batch export")
-        _save_to_desktop(task_id, result, options)
+        background.submit(sampler.snapshot, "after batch export")
     except Exception as e:
         logger.error(f"Batch export task {task_id} failed: {e}", exc_info=True)
         _export_tasks[task_id]["status"] = "failed"
@@ -698,11 +703,11 @@ def _resolve_fpath_to_disk(fpath: str) -> str:
 
 
 # NOTE: Worker function must be module-level (picklable) for ProcessPoolExecutor on Windows
-def _library_metadata(dataset_path: Path, dataset_uuid: str) -> Dict[str, Any]:
+def _library_metadata(dataset_path: Path) -> Dict[str, Any]:
     """Return the shared library metadata used by all exports."""
     from .library import library_metadata
 
-    return library_metadata(dataset_path, dataset_uuid)
+    return library_metadata(dataset_path)
 
 
 def _embed_png_metadata(path: str, meta: Dict[str, Any]) -> None:
@@ -741,7 +746,7 @@ def _save_light_dark_pngs(
 
     dataset_path = Path(disk_fpath)
     dataset_uuid = dataset_path.stem
-    export_meta = _library_metadata(dataset_path, dataset_uuid)
+    export_meta = _library_metadata(dataset_path)
     custom_tags = export_meta.get("tags", [])
     extras_dir = dataset_path.parent / dataset_uuid
     extras_dir.mkdir(parents=True, exist_ok=True)
@@ -749,7 +754,7 @@ def _save_light_dark_pngs(
     # timestamp
     if not ts:
         ts = datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
-    base_filename = extras_dir / f"{dataset_uuid}__{ts}__plot"
+    base_filename = extras_dir / f"{dataset_uuid}__{ts}__plot{_run_suffix(fpath)}"
 
     # Convert incoming JSON to a Figure
     try:
@@ -984,6 +989,7 @@ async def export_plot_images(request: Request) -> JSONResponse:
                 applied_filters,
                 measurement_info,
                 options,
+                _run_suffix(fpath),
             )
         )
 
@@ -1134,6 +1140,49 @@ async def download_export(task_id: str):
     )
 
 
+def _send_to_notes(
+    plot_json: Dict,
+    fpath: str,
+    relayout_data: Dict | None,
+    applied_filters: list[Dict],
+    measurement_info: Dict,
+) -> Dict:
+    now = datetime.now(timezone.utc)
+    ts = now.strftime("%Y-%m-%d-%H-%M-%S")
+    saved = _save_light_dark_pngs(
+        plot_json,
+        fpath,
+        ts=ts,
+        relayout_data=relayout_data,
+        applied_filters=applied_filters,
+        measurement_info=measurement_info,
+    )
+
+    # Resolve memory:// paths to disk paths for notes file operations
+    disk_fpath = _resolve_fpath_to_disk(fpath)
+
+    # Link the light image as <dataset_uuid>/<image_filename>, relative to
+    # the note's sidecar folder.
+    dataset_path = Path(disk_fpath)
+    dataset_uuid, _, _ = _measurement_notes_paths(dataset_path)
+    light_path = Path(saved.get("png_light"))
+    md_line = f"![plot]({dataset_uuid}/{light_path.name})\n"
+
+    # Through the DB, not the .md alone: load_notes serves the DB first, so
+    # a link appended only to the file never showed up once a note existed.
+    appended = append_measurement_note(dataset_path, fpath, md_line, now)
+    sample_rollup = appended["sample_rollup"] or {}
+
+    return {
+        "success": True,
+        "message": "Saved images and appended note link.",
+        "paths": saved,
+        "md_line": md_line,
+        "notes_path": appended["notes_path"],
+        "sample_notes_path": sample_rollup.get("sample_notes_path"),
+    }
+
+
 @router.post("/export-plot-images/send-to-notes")
 async def export_and_send_to_notes(request: Request) -> JSONResponse:
     """Save plot PNGs and append the light variant to the dataset notes."""
@@ -1154,59 +1203,23 @@ async def export_and_send_to_notes(request: Request) -> JSONResponse:
         )
 
     # Resolve the note identity before writing images to avoid orphaned files.
-    note_uuid = measurement_info.get("qimchi_db_uuid")
     try:
-        _note_db_identity(fpath, note_uuid if isinstance(note_uuid, str) else None)
+        await asyncio.to_thread(_note_db_identity, fpath)
     except HTTPException as e:
         return JSONResponse(
             status_code=e.status_code, content={"success": False, "message": e.detail}
         )
 
     try:
-        now = datetime.now(timezone.utc)
-        ts = now.strftime("%Y-%m-%d-%H-%M-%S")
-        saved = _save_light_dark_pngs(
+        content = await background.run(
+            _send_to_notes,
             plot_json,
             fpath,
-            ts=ts,
-            relayout_data=relayout_data,
-            applied_filters=applied_filters,
-            measurement_info=measurement_info,
+            relayout_data,
+            applied_filters,
+            measurement_info,
         )
-
-        # Resolve memory:// paths to disk paths for notes file operations
-        disk_fpath = _resolve_fpath_to_disk(fpath)
-
-        # Link the light image as <dataset_uuid>/<image_filename>, relative to
-        # the note's sidecar folder.
-        dataset_path = Path(disk_fpath)
-        dataset_uuid, _, _ = _measurement_notes_paths(dataset_path)
-        light_path = Path(saved.get("png_light"))
-        md_line = f"![plot]({dataset_uuid}/{light_path.name})\n"
-
-        # Through the DB, not the .md alone: load_notes serves the DB first, so
-        # a link appended only to the file never showed up once a note existed.
-        appended = append_measurement_note(
-            dataset_path,
-            fpath,
-            md_line,
-            now,
-            uuid=note_uuid if isinstance(note_uuid, str) else None,
-        )
-        sample_rollup = appended["sample_rollup"] or {}
-
-        return JSONResponse(
-            status_code=200,
-            content={
-                "success": True,
-                "message": "Saved images and appended note link.",
-                "paths": saved,
-                "md_line": md_line,
-                "notes_path": appended["notes_path"],
-                "sample_notes_path": sample_rollup.get("sample_notes_path"),
-            },
-        )
-
+        return JSONResponse(status_code=200, content=content)
     except Exception as e:
         logger.error(f"Failed to export and send to notes: {e}")
         return JSONResponse(

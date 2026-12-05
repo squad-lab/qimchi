@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import xarray as xr
 
@@ -133,16 +135,39 @@ def test_inverse_units_carry_an_engineering_prefix():
     assert r"\frac{1}{\mathrm{kV}}" in titles["-3"]
 
 
-def test_units_that_cannot_carry_a_prefix_offer_no_engineering_scales():
-    """Prefixing V^2 would scale by 10^6, so no exponent but 0 is offered.
+def test_squared_unit_scales_match_the_value_exponent():
+    """mV² is 10^-6 V², so its scale exponent is -6 rather than -3.
 
-    An entry here would let the frontend divide ticks by 10^n under a title
-    still showing the unprefixed unit.
+    Keyed under -3, the frontend would divide ticks by 10^-3 under a title
+    that means 10^-6.
 
     """
     definition = units._axis_unit_layout_definition({"label": "P", "unit": "V^2"})
 
+    assert all(int(key) % 6 == 0 for key in definition["engineering_units_text"])
+    assert definition["engineering_units_text"]["-6"] == "mV²"
+    assert "-3" not in definition["engineering_units_text"]
+
+
+def test_units_that_cannot_carry_a_prefix_offer_no_engineering_scales():
+    """A prefix cannot go on 1/V² without changing what it means."""
+    definition = units._axis_unit_layout_definition({"label": "P", "unit": "1/V^2"})
+
     assert list(definition["engineering_titles"]) == ["0"]
+
+
+def test_values_in_squared_units_keep_their_prefix():
+    assert units.format_quantity(0.0021, "m^2") == "2100 mm²"
+    assert units.format_quantity(2.1e-6, "m^2") == "2.1 mm²"
+    assert units.format_quantity(4e-6, "A^2") == "4 mA²"
+    assert units.render_unit("mm^2") == "mm²"
+    assert units.render_unit("kV^2") == "kV²"
+
+
+def test_rate_unit_is_not_rewritten_as_frequency_times_unit():
+    assert units.render_unit("V/s") == "V/s"
+    assert units.format_quantity(0.002, "V/s") == "2 mV/s"
+    assert units.render_unit("1/s") == "Hz"
 
 
 def test_hover_titles_are_plain_text():
@@ -240,11 +265,80 @@ def test_hover_entries_carry_the_unit_on_the_value():
         "Voltage 1: %{x:.3~s}V"
     )
     assert units.hover_entry({"label": "Ratio", "unit": ""}, "y") == (
-        "Ratio: %{y:.2~f}"
+        "Ratio: %{y:.3~s}"
     )
+
+
+def test_small_values_without_an_si_unit_hover_with_a_prefix():
+    # Two decimals showed a 200 pA reading with no unit as "0".
+    data = xr.Dataset(
+        {"signal": ("gate", np.linspace(2e-13, 2e-10, 5))},
+        coords={"gate": np.linspace(0.3, 0.9, 5)},
+    )
+    data["gate"].attrs["units"] = "I"
+
+    assert Line({}, data, ["gate"], ["signal"]).plot().data[0].hovertemplate == (
+        "gate (I): %{x:.3~s}<br>signal: %{y:.3~s}<extra></extra>"
+    )
+
+
+def test_hover_shows_the_digits_a_narrow_sweep_changes_in():
+    # Three significant digits read 3.555 GHz and 3.556 GHz both as 3.56 GHz.
+    data = xr.Dataset(
+        {"S21": ("freq", np.linspace(0.1, 0.9, 101))},
+        coords={"freq": np.linspace(3.555e9, 3.556e9, 101)},
+    )
+    data["freq"].attrs["units"] = "Hz"
+
+    template = Line({}, data, ["freq"], ["S21"]).plot().data[0].hovertemplate
+
+    assert template == "freq: %{x:.6~s}Hz<br>S21: %{y:.3~s}<extra></extra>"
+
+
+def test_hover_digits_follow_the_typical_step():
+    rng = np.random.default_rng(0)
+
+    assert units.hover_digits(np.linspace(0, 1, 101)) == 3
+    assert units.hover_digits(np.linspace(3.555e9, 3.556e9, 1001)) == 7
+    assert units.hover_digits(np.arange(1580.0)) == 4
+    assert units.hover_digits(1e-10 + 1e-12 * rng.standard_normal(200)) == 4
+    assert units.hover_digits(np.full(10, 2.0)) == 3
+    assert units.hover_digits(["a", "b"]) == 3
+
+
+def test_hover_digits_of_missing_values_warn_about_nothing():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert units.hover_digits(np.full(10, np.nan)) == 3
+
+
+def test_latex_text_escapes_what_mathjax_would_read_as_math():
+    # Elicit names its coordinates like this; a bare ^ is a double exponent.
+    assert units.latex_text("R^SPCHSH^time") == r"R{\hat{}}SPCHSH{\hat{}}time"
+    assert units.latex_text("a~b $5") == r"a{\sim}b \$5"
+    assert units.latex_text("a\\b") == r"a\backslash{}b"
 
 
 def test_a_prefixed_unit_keeps_the_plain_hover_form():
     assert units.hover_entry({"label": "Bias", "unit": "mV"}, "z") == (
-        "Bias (mV): %{z:.2~f}"
+        "Bias (mV): %{z:.3~s}"
     )
+
+
+def test_hover_does_not_prefix_units_that_cannot_take_a_prefix():
+    # A prefix on V²/Hz would read as (aV)²/Hz, so the unit moves into the label.
+    assert units.hover_entry({"label": "intensity", "unit": "V^2/Hz"}, "y") == (
+        "intensity (V²/Hz): %{y:.3~s}"
+    )
+    assert (
+        units.hover_entry({"label": "current", "unit": "A"}, "y")
+        == "current: %{y:.3~s}A"
+    )
+
+
+def test_hertz_is_preserved_as_written():
+    assert units.render_unit("V^2/Hz") == "V²/Hz"
+    assert units.render_unit("kHz") == "kHz"
+    # 1/s from unit algebra, such as an FFT of a time axis, still reads as Hz.
+    assert units.render_unit(units.inverse_unit("s")) == "Hz"
+    assert units.render_unit(units.inverse_unit("Hz")) == "1/Hz"

@@ -10,7 +10,8 @@ import math
 import os
 import stat as stat_module
 import subprocess  # Windows compat
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional
@@ -18,7 +19,7 @@ from typing import Dict, Optional
 import xarray as xr
 from fastapi import APIRouter, HTTPException
 
-from . import live_measurements
+from . import background, identity_index, live_measurements
 
 # Local tool execs
 from .config import FD_EXEC, MAX_DEPTH  #  DU_EXEC, XARGS_EXEC | Windows compat
@@ -26,20 +27,24 @@ from .data_loader import (
     MEMORY_PROTOCOL,
     extract_measurement_id,
     get_live_dataset_entries,
+    has_datatree_groups,
     list_datatree_nodes,
     list_qcodes_runs,
     load_dataset_async,
     load_dataset_sync,
     normalize_memory_reference,
     resolve_live_dataset,
-    resolve_to_disk_path,
+    sole_data_group,
 )
 from .diagnostics import register_gauge
+from .elicit import display_name, gate_parameters, is_elicit, summary_attrs
+from .elicit import metadata_sections as elicit_metadata_sections
 from .json_utils import sanitize_for_json
 from .logger import logger
 
 # Local imports
 from .models import PathData, PinnedParametersRequest
+from .shared.identity import qcodes_database_uuid
 from .units import format_quantity
 
 router = APIRouter()
@@ -130,19 +135,20 @@ def _close_dataset(dataset) -> None:
 
 
 def _iso_from_mtime(mtime: float) -> str:
-    """Format an already-read mtime as an ISO string, avoiding a second stat."""
-    import datetime
+    """Format an already-read mtime as an ISO string in UTC, avoiding a second stat."""
+    return datetime.fromtimestamp(mtime, timezone.utc).isoformat()
 
-    return datetime.datetime.fromtimestamp(mtime).isoformat()
+
+def _parse_timestamp(value: str) -> datetime:
+    """Parse an ISO timestamp, treating a missing offset as local time."""
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.astimezone()
 
 
 def _get_file_timestamp(path: Path) -> str:
-    """Return a path's modification time as an ISO string."""
+    """Return a path's modification time as an ISO string in UTC."""
     try:
-        import datetime
-
-        timestamp = path.stat().st_mtime
-        return datetime.datetime.fromtimestamp(timestamp).isoformat()
+        return _iso_from_mtime(path.stat().st_mtime)
 
     except (OSError, IOError):
         logger.error(f"_get_file_timestamp | Failed to stat path for timestamp: {path}")
@@ -154,8 +160,11 @@ def _store_fingerprint(st: os.stat_result) -> str:
     return f"{st.st_mtime_ns}:{st.st_size}"
 
 
-def _read_scan_cache(paths: list[str]) -> Dict[str, tuple]:
-    """Return cached scan metadata; treat database errors as cache misses."""
+def _read_scan_cache(paths: list[str], root: str | None = None) -> Dict[str, tuple]:
+    """
+    Read a root's scan cache in one range query; treat errors as misses.
+
+    """
     if not paths:
         return {}
 
@@ -165,20 +174,39 @@ def _read_scan_cache(paths: list[str]) -> Dict[str, tuple]:
         from .db_models import DatasetScanCache
         from .shared.db import session_scope
 
+        # Plain columns: building ORM objects took most of the time.
+        columns = select(
+            DatasetScanCache.abs_path,
+            DatasetScanCache.fingerprint,
+            DatasetScanCache.size_bytes,
+            DatasetScanCache.last_modified,
+            DatasetScanCache.datatree_nodes,
+            DatasetScanCache.file_key,
+            DatasetScanCache.key_fingerprint,
+        )
         found: Dict[str, tuple] = {}
         with session_scope() as session:
+            if root is not None:
+                wanted = set(paths)
+                rows = session.exec(
+                    columns.where(
+                        DatasetScanCache.abs_path >= root,
+                        DatasetScanCache.abs_path < root + chr(0x10FFFF),
+                    )
+                ).all()
+                return {
+                    abs_path: tuple(values)
+                    for abs_path, *values in rows
+                    if abs_path in wanted
+                }
             # SQLite caps variables per statement; chunk well under the limit.
             for start in range(0, len(paths), 500):
                 chunk = paths[start : start + 500]
                 rows = session.exec(
-                    select(DatasetScanCache).where(DatasetScanCache.abs_path.in_(chunk))
+                    columns.where(DatasetScanCache.abs_path.in_(chunk))
                 ).all()
-                for row in rows:
-                    found[row.abs_path] = (
-                        row.fingerprint,
-                        row.size_bytes,
-                        row.last_modified,
-                    )
+                for abs_path, *values in rows:
+                    found[abs_path] = tuple(values)
         return found
     except Exception as exc:
         logger.debug(f"_read_scan_cache | cache unavailable, computing instead: {exc}")
@@ -186,30 +214,41 @@ def _read_scan_cache(paths: list[str]) -> Dict[str, tuple]:
 
 
 def _write_scan_cache(entries: list[tuple]) -> None:
-    """Upsert (abs_path, fingerprint, size, last_modified) rows; best-effort."""
+    """Best-effort upsert of Explorer scan-cache rows."""
     if not entries:
         return
 
     try:
+        from sqlalchemy.dialects.sqlite import insert
+
         from .db_models import DatasetScanCache
         from .shared.db import session_scope
 
+        now = datetime.now(timezone.utc)
+        rows = [
+            {
+                "abs_path": abs_path,
+                "fingerprint": fingerprint,
+                "size_bytes": size_bytes,
+                "last_modified": last_modified,
+                "datatree_nodes": datatree_nodes,
+                "updated_at": now,
+            }
+            for abs_path, fingerprint, size_bytes, last_modified, datatree_nodes in entries
+        ]
+        # One statement: a row at a time costs seconds on a first scan of
+        # thousands of datasets.
+        statement = insert(DatasetScanCache)
+        statement = statement.on_conflict_do_update(
+            index_elements=["abs_path"],
+            set_={
+                column: statement.excluded[column]
+                for column in rows[0]
+                if column != "abs_path"
+            },
+        )
         with session_scope() as session:
-            for abs_path, fingerprint, size_bytes, last_modified in entries:
-                row = session.get(DatasetScanCache, abs_path)
-                if row is None:
-                    session.add(
-                        DatasetScanCache(
-                            abs_path=abs_path,
-                            fingerprint=fingerprint,
-                            size_bytes=size_bytes,
-                            last_modified=last_modified,
-                        )
-                    )
-                else:
-                    row.fingerprint = fingerprint
-                    row.size_bytes = size_bytes
-                    row.last_modified = last_modified
+            session.execute(statement, rows)
     except Exception as exc:
         logger.debug(f"_write_scan_cache | could not persist scan cache: {exc}")
 
@@ -441,35 +480,49 @@ def _build_directory_tree_zarr(path: str, max_depth: int = None) -> Dict:
         except Exception:
             continue
 
-    # Zarr stores are the only entries whose size and mtime cost more than the
-    # stat we already have, so they are the only ones worth caching.
-    zarr_paths = [
-        str(item) for item, st in dataset_items if stat_module.S_ISDIR(st.st_mode)
-    ]
-    scan_cache = _read_scan_cache(zarr_paths)
+    # Container size, modification time, and DataTree metadata require more
+    # work than the stat already collected. Every dataset also needs an
+    # identity key.
+    scan_cache = _read_scan_cache([str(item) for item, _st in dataset_items], str(path))
+    key_entries: list[identity_index.KeyEntry] = []
+    identified: list[tuple[Dict, str, Optional[str]]] = []
     cache_writes: list[tuple] = []
+    unprobed: list[tuple] = []
+    probes_left = DATATREE_PROBE_MINIMUM
+    probe_deadline = time.monotonic() + DATATREE_PROBE_BUDGET
 
     # Create dataset nodes
     for item, st in dataset_items:
         try:
+            item_str = str(item)
+            fingerprint = _store_fingerprint(st)
+            cached = scan_cache.get(item_str)
+            fresh = cached if cached is not None and cached[0] == fingerprint else None
+            needs_write = False
+            key_entries.append(
+                (
+                    item_str,
+                    fingerprint,
+                    st.st_size,
+                    st.st_mtime,
+                    cached[4] if cached else None,
+                    cached[5] if cached else None,
+                )
+            )
+
             if stat_module.S_ISDIR(st.st_mode):
                 fmt = "zarr"
                 # Size still ships because the Basket displays it.
-                item_str = str(item)
-                fingerprint = _store_fingerprint(st)
-                cached = scan_cache.get(item_str)
-                if cached is not None and cached[0] == fingerprint:
-                    size, last_modified = cached[1], cached[2]
+                if fresh is not None:
+                    size, last_modified = fresh[1], fresh[2]
                 else:
                     size = _get_folder_size(item)
                     last_modified = _get_dataset_last_modified(item, st.st_mtime)
-                    cache_writes.append((item_str, fingerprint, size, last_modified))
+                    needs_write = True
             else:
                 suffix = item.suffix.lower()
-                if suffix == ".nc":
-                    fmt = "netcdf"
-                elif suffix in {".h5", ".hdf5"}:
-                    fmt = "hdf5"
+                if suffix in _DATATREE_FILE_FORMATS:
+                    fmt = _DATATREE_FILE_FORMATS[suffix]
                 elif suffix in {".db", ".sqlite"}:
                     fmt = "sqlite"
                 elif suffix in {".csv", ".txt", ".dat"}:
@@ -481,21 +534,60 @@ def _build_directory_tree_zarr(path: str, max_depth: int = None) -> Dict:
                 size = st.st_size
                 last_modified = st.st_mtime
 
+            datatree_nodes: list = []
+            if fmt in {"zarr", "netcdf", "hdf5"}:
+                datatree_json = fresh[3] if fresh is not None else None
+                if datatree_json is None and (
+                    probes_left > 0 or time.monotonic() < probe_deadline
+                ):
+                    probes_left -= 1
+                    probed = _probe_datatree_nodes(item, fmt)
+                    if probed is not None:
+                        datatree_json = json.dumps(probed)
+                        needs_write = True
+                elif datatree_json is None:
+                    unprobed.append((item_str, fingerprint, size, last_modified, fmt))
+                if datatree_json and datatree_json != "[]":
+                    datatree_nodes = json.loads(datatree_json)
+                if needs_write:
+                    cache_writes.append(
+                        (item_str, fingerprint, size, last_modified, datatree_json)
+                    )
+
+            group = sole_data_group(datatree_nodes)
+            if datatree_nodes and group is None:
+                folder = _datatree_folder_node(
+                    item, fmt, datatree_nodes, _iso_from_mtime(st.st_mtime)
+                )
+                identified.extend(
+                    (leaf, item_str, leaf["metadata"]["dt_path"])
+                    for leaf in _datatree_leaves(folder)
+                )
+                nodes[item_str] = folder
+                continue
+
+            # Show a file with one group as a measurement named after the file.
+            node_ref = item_str if group is None else f"{item_str}#dt_path={group}"
             dataset_node = {
-                "id": f"file-{hash(str(item)) % 100000}",
+                "id": f"file-{hash(node_ref) % 100000}",
                 "name": item.name,
-                "path": str(item),
+                "path": node_ref,
                 "type": "file",
                 "size": size,
                 "timestamp": _iso_from_mtime(st.st_mtime),
-                "tags": [fmt],
+                "tags": [fmt] if group is None else ["datatree-node", fmt],
                 "lastModified": last_modified,
             }
-            nodes[str(item)] = dataset_node
+            if group is not None:
+                dataset_node["metadata"] = {"dt_path": group}
+            nodes[item_str] = dataset_node
+            identified.append((dataset_node, item_str, group))
         except Exception:
             continue
 
     _write_scan_cache(cache_writes)
+    _probe_datatrees_in_background(unprobed)
+    _identify_nodes(key_entries, identified)
 
     # Use per-parent sets to build relationships in O(N).
     seen_child_paths: Dict[str, set] = {}
@@ -564,9 +656,9 @@ def _memory_dataset_node(
             raw_ts = dataset.attrs.get("Timestamp")
             if isinstance(raw_ts, str):
                 try:
-                    dt = datetime.fromisoformat(raw_ts)
+                    dt = _parse_timestamp(raw_ts)
                 except ValueError:
-                    dt = datetime.utcnow()
+                    dt = datetime.now(timezone.utc)
                 timestamp_iso = dt.isoformat()
                 last_modified = dt.timestamp()
             elif raw_ts is not None:
@@ -581,7 +673,7 @@ def _memory_dataset_node(
     # Fallback to started_at from database
     if timestamp_iso is None and started_at:
         try:
-            dt = datetime.fromisoformat(started_at)
+            dt = _parse_timestamp(started_at)
             timestamp_iso = dt.isoformat()
             last_modified = dt.timestamp()
         except ValueError:
@@ -589,7 +681,7 @@ def _memory_dataset_node(
 
     # Final fallback to current time
     if timestamp_iso is None:
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         timestamp_iso = now.isoformat()
         last_modified = now.timestamp()
 
@@ -653,7 +745,7 @@ def _build_memory_tree(path_str: str) -> Dict[str, object]:
             node = _memory_dataset_node(measurement_id, entry)
             if node:
                 children.append(node)
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         return {
             "id": "folder-memory-root",
             "name": "Live Measurements",
@@ -685,6 +777,24 @@ def _build_memory_tree(path_str: str) -> Dict[str, object]:
     return node
 
 
+def qcodes_run_day(run_timestamp) -> str:
+    """Return the UTC date used to group a QCoDeS run."""
+    try:
+        return datetime.fromtimestamp(float(run_timestamp), timezone.utc).strftime(
+            "%Y-%m-%d"
+        )
+    except Exception:
+        return "Unknown Date"
+
+
+def _qcodes_run_started(run: dict[str, object], fallback: str) -> str:
+    """Return the QCoDeS run's start time as an ISO string in UTC."""
+    try:
+        return _iso_from_mtime(float(run["run_timestamp"]))
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return fallback
+
+
 def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
     """Build a virtual tree of QCoDeS runs grouped by date."""
     if not db_path.exists() or not db_path.is_file():
@@ -697,19 +807,13 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
     runs = list_qcodes_runs(db_path)
     timestamp = _get_file_timestamp(db_path)
     db_last_modified = db_path.stat().st_mtime
+    first_guid = min(runs, key=lambda run: run["run_id"]).get("guid") if runs else None
 
     grouped_runs: dict[str, list[dict[str, object]]] = {}
     for run in runs:
         run_id = run["run_id"]
         run_name = run.get("name") or f"run_{run_id}"
-        run_ts = run.get("run_timestamp")
-        try:
-            # Use UTC for deterministic day buckets across server timezones.
-            day_key = datetime.fromtimestamp(float(run_ts), timezone.utc).strftime(
-                "%Y-%m-%d"
-            )
-        except Exception:
-            day_key = "Unknown Date"
+        day_key = qcodes_run_day(run.get("run_timestamp"))
 
         run_ref = f"{db_path}#run_id={run_id}"
         run_label = f"{run_id} | {run_name}"
@@ -719,7 +823,7 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
             "path": run_ref,
             "type": "file",
             "size": db_path.stat().st_size,
-            "timestamp": timestamp,
+            "timestamp": _qcodes_run_started(run, timestamp),
             "tags": ["qcodes", "qcodes-run", "sqlite"],
             "lastModified": db_last_modified,
             "metadata": {
@@ -728,6 +832,8 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
                 "run_timestamp": run.get("run_timestamp"),
             },
         }
+        if run.get("guid"):
+            child["uuid"] = run["guid"]
         grouped_runs.setdefault(day_key, []).append(child)
 
     children: list[Dict[str, object]] = []
@@ -738,19 +844,20 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
             reverse=True,
         )
         day_folder_path = f"{db_path}#date={day_key}"
-        children.append(
-            {
-                "id": _sqlite_node_id("folder-sqlite-date", day_folder_path),
-                "name": day_key,
-                "path": day_folder_path,
-                "type": "folder",
-                "timestamp": timestamp,
-                "tags": ["qcodes", "qcodes-date", "sqlite"],
-                "children": day_runs,
-            }
-        )
+        day_node = {
+            "id": _sqlite_node_id("folder-sqlite-date", day_folder_path),
+            "name": day_key,
+            "path": day_folder_path,
+            "type": "folder",
+            "timestamp": max(str(run["timestamp"]) for run in day_runs),
+            "tags": ["qcodes", "qcodes-date", "sqlite"],
+            "children": day_runs,
+        }
+        if first_guid:
+            day_node["uuid"] = qcodes_database_uuid(first_guid, day_key)
+        children.append(day_node)
 
-    return {
+    database_node = {
         "id": _sqlite_node_id("folder-sqlite", str(db_path)),
         "name": db_path.name,
         "path": str(db_path),
@@ -759,36 +866,150 @@ def _build_sqlite_tree(db_path: Path) -> Dict[str, object]:
         "children": children,
         "tags": ["qcodes", "sqlite"],
     }
+    if first_guid:
+        database_node["uuid"] = qcodes_database_uuid(first_guid)
+    return database_node
 
 
-def _build_datatree_tree(store_path: Path) -> Dict[str, object]:
-    """Build a virtual tree whose dataset leaves use ``#dt_path=`` references."""
-    if not store_path.exists():
-        raise FileNotFoundError(f"DataTree path does not exist: {store_path}")
+_DATATREE_FILE_FORMATS = {".nc": "netcdf", ".h5": "hdf5", ".hdf5": "hdf5"}
 
-    fmt_by_suffix = {
-        ".zarr": "zarr",
-        ".nc": "netcdf",
-        ".h5": "hdf5",
-        ".hdf5": "hdf5",
-    }
-    suffix = store_path.suffix.lower()
-    if suffix not in fmt_by_suffix:
-        raise ValueError(f"Not a DataTree-capable path: {store_path}")
-    fmt = fmt_by_suffix[suffix]
+# Seconds a scan may spend checking containers for DataTree groups. Opening an
+# HDF5 file costs about half a millisecond locally and far more on a network
+# drive, so the rest are checked in the background and show from the next scan.
+DATATREE_PROBE_BUDGET = 0.25
+# The first check in a session also pays for importing h5py, so a small folder
+# gets its first few checked whatever they cost.
+DATATREE_PROBE_MINIMUM = 8
+_datatree_probe_job: Optional[Future] = None
+
+
+def _probe_datatrees_in_background(entries: list[tuple]) -> None:
+    """Check containers a scan had no time for, one job at a time."""
+    global _datatree_probe_job
+    if not entries or (
+        _datatree_probe_job is not None and not _datatree_probe_job.done()
+    ):
+        return
+
+    def probe() -> None:
+        try:
+            rows = []
+            for item_str, fingerprint, size, last_modified, fmt in entries:
+                # On a network drive this can take minutes; don't hold up shutdown.
+                if background.is_shut_down():
+                    break
+                nodes = _probe_datatree_nodes(Path(item_str), fmt)
+                if nodes is not None:
+                    rows.append(
+                        (item_str, fingerprint, size, last_modified, json.dumps(nodes))
+                    )
+                if len(rows) >= 200:
+                    _write_scan_cache(rows)
+                    rows = []
+            _write_scan_cache(rows)
+        except Exception:
+            logger.exception("Checking containers for DataTree groups failed")
+
+    _datatree_probe_job = background.submit(probe)
+
+
+def _probe_datatree_nodes(store_path: Path, fmt: str) -> Optional[list]:
+    """Return DataTree nodes, ``[]`` for one dataset, or ``None`` on read failure."""
+    if not has_datatree_groups(store_path, fmt):
+        return []
+    try:
+        nodes = list_datatree_nodes(store_path)
+    except Exception as exc:
+        logger.debug(f"_probe_datatree_nodes | could not list {store_path}: {exc}")
+        return None
+    return nodes if any(str(n.get("path") or "/") != "/" for n in nodes) else []
+
+
+# Maximum time a scan spends reading identity keys. Remaining files are
+# processed in the background, like DataTree checks.
+IDENTITY_SCAN_BUDGET = 0.25
+IDENTITY_SCAN_MINIMUM = 8
+_identity_job: Optional[Future] = None
+
+
+def _read_keys_in_background(entries: list) -> None:
+    """Read deferred identity keys in a single background job."""
+    global _identity_job
+    if not entries or (_identity_job is not None and not _identity_job.done()):
+        return
+
+    def read() -> None:
+        try:
+            for start in range(0, len(entries), 200):
+                if background.is_shut_down():
+                    break
+                identity_index.refresh_keys(entries[start : start + 200])
+        except Exception:
+            logger.exception("Reading measurement keys failed")
+
+    _identity_job = background.submit(read)
+
+
+def _identify_nodes(key_entries: list, identified: list) -> None:
+    """Attach measurement UUIDs to identified dataset nodes."""
+    if not key_entries:
+        return
+    try:
+        keys, pending = identity_index.refresh_keys(
+            key_entries,
+            deadline=time.monotonic() + IDENTITY_SCAN_BUDGET,
+            minimum=IDENTITY_SCAN_MINIMUM,
+        )
+        _read_keys_in_background(pending)
+        wanted = {
+            id(node): identity_index.dataset_key(keys[path], group)
+            for node, path, group in identified
+            if keys.get(path)
+        }
+        found = identity_index.lookup(wanted.values())
+        for node, path, _group in identified:
+            key = wanted.get(id(node))
+            uuid = identity_index.qcodes_database_identity(key) or (
+                found.get(key, (None,))[0] if key else None
+            )
+            if uuid:
+                node["uuid"] = uuid
+    except Exception as exc:
+        logger.debug(f"_identify_nodes | measurements left unidentified: {exc}")
+
+
+def _datatree_leaves(node: Dict) -> list[Dict]:
+    """Return measurement nodes from a DataTree container's virtual tree."""
+    leaves = []
+    for child in node.get("children") or []:
+        if child.get("type") == "file":
+            leaves.append(child)
+        else:
+            leaves.extend(_datatree_leaves(child))
+    return leaves
+
+
+def _datatree_folder_node(
+    store_path: Path, fmt: str, nodes: list, timestamp: str
+) -> Dict[str, object]:
+    """Build a container's virtual tree; dataset leaves use ``#dt_path=`` references."""
 
     def _dt_node_id(prefix: str, value: str) -> str:
         digest = hashlib.sha1(value.encode("utf-8")).hexdigest()[:16]
         return f"{prefix}-{digest}"
 
-    nodes = list_datatree_nodes(store_path)
-    if not nodes:
-        raise ValueError(f"No nodes found in DataTree store: {store_path}")
-    non_root_nodes = [n for n in nodes if str(n.get("path") or "/") != "/"]
-    if not non_root_nodes:
-        raise ValueError(f"Path is not a hierarchical DataTree container: {store_path}")
+    def _leaf(node_path: str, name: str) -> Dict[str, object]:
+        ref = f"{store_path}#dt_path={node_path}"
+        return {
+            "id": _dt_node_id("file-datatree-node", ref),
+            "name": name,
+            "path": ref,
+            "type": "file",
+            "timestamp": timestamp,
+            "tags": ["datatree-node", fmt],
+            "metadata": {"dt_path": node_path},
+        }
 
-    timestamp = _get_file_timestamp(store_path)
     root: Dict[str, object] = {
         "id": _dt_node_id("folder-datatree", str(store_path)),
         "name": store_path.name,
@@ -799,41 +1020,43 @@ def _build_datatree_tree(store_path: Path) -> Dict[str, object]:
         "children": [],
     }
 
+    def _parent_path(node_path: str) -> str:
+        parent = str(Path(node_path).parent).replace("\\", "/")
+        return "/" if parent in {".", ""} else parent
+
+    node_paths = {str(n.get("path") or "/") for n in nodes}
+    has_children = {_parent_path(p) for p in node_paths if p != "/"}
+
     by_path: dict[str, Dict[str, object]] = {"/": root}
     for node in nodes:
         node_path = str(node.get("path") or "/")
-        if node_path == "/":
-            continue
-        node_name = str(node.get("name") or Path(node_path).name or "node")
+        node_name = display_name(node.get("name") or Path(node_path).name or "node")
         has_dataset = bool(node.get("has_dataset"))
-        created: Dict[str, object] = {
-            "id": _dt_node_id(
-                "file-datatree-node", f"{store_path}#dt_path={node_path}"
-            ),
-            "name": node_name,
-            # Keep non-leaf path on container path to avoid invalid direct navigation.
-            "path": f"{store_path}#dt_path={node_path}"
-            if has_dataset
-            else str(store_path),
-            "type": "file" if has_dataset else "folder",
-            "timestamp": timestamp,
-            "tags": ["datatree-node", fmt],
-        }
-        if has_dataset:
-            created["metadata"] = {"dt_path": node_path}
+        if node_path == "/":
+            folder = root
+        elif node_path in has_children or not has_dataset:
+            # Groups get their own path so they can be marked apart from the file.
+            group_ref = f"{store_path}#dt_group={node_path}"
+            folder = {
+                "id": _dt_node_id("folder-datatree-node", group_ref),
+                "name": node_name,
+                "path": group_ref,
+                "type": "folder",
+                "timestamp": timestamp,
+                "tags": ["datatree-node", fmt],
+                "children": [],
+            }
+            by_path[node_path] = folder
         else:
-            created["children"] = []
-        by_path[node_path] = created
+            by_path[node_path] = _leaf(node_path, node_name)
+            continue
+        if has_dataset:
+            folder["children"].append(_leaf(node_path, node_name))
 
     for node_path in sorted(by_path.keys(), key=lambda p: (p.count("/"), p)):
         if node_path == "/":
             continue
-        parent_path = str(Path(node_path).parent).replace("\\", "/")
-        if parent_path == ".":
-            parent_path = "/"
-        parent = by_path.get(parent_path, root)
-        if parent.get("children") is None:
-            parent["children"] = []
+        parent = by_path.get(_parent_path(node_path), root)
         parent["children"].append(by_path[node_path])
 
     def _sort_children(node: Dict[str, object]) -> None:
@@ -849,6 +1072,27 @@ def _build_datatree_tree(store_path: Path) -> Dict[str, object]:
     return root
 
 
+def _build_datatree_tree(store_path: Path) -> Dict[str, object]:
+    """Build the virtual tree of a container opened directly in the Explorer."""
+    if not store_path.exists():
+        raise FileNotFoundError(f"DataTree path does not exist: {store_path}")
+
+    suffix = store_path.suffix.lower()
+    fmt = "zarr" if suffix == ".zarr" else _DATATREE_FILE_FORMATS.get(suffix)
+    if fmt is None:
+        raise ValueError(f"Not a DataTree-capable path: {store_path}")
+
+    nodes = list_datatree_nodes(store_path)
+    if not nodes:
+        raise ValueError(f"No nodes found in DataTree store: {store_path}")
+    if not any(str(n.get("path") or "/") != "/" for n in nodes):
+        raise ValueError(f"Path is not a hierarchical DataTree container: {store_path}")
+
+    return _datatree_folder_node(
+        store_path, fmt, nodes, _get_file_timestamp(store_path)
+    )
+
+
 @router.post("/load-live/")
 async def load_live_measurements() -> Dict:
     """
@@ -857,7 +1101,7 @@ async def load_live_measurements() -> Dict:
     Returns:
         Dict: Tree structure containing only live measurements
     """
-    measurements = live_measurements.get_live_measurements()
+    measurements = await asyncio.to_thread(live_measurements.get_live_measurements)
 
     if not measurements:
         return {
@@ -898,7 +1142,10 @@ async def load_live_measurements() -> Dict:
 @router.post("/load/")
 async def load_directory(path: PathData) -> Dict:
     """Load a filesystem, live-memory, SQLite, or DataTree path as a tree."""
-    raw_path = path.path
+    return await asyncio.to_thread(_load_directory, path.path)
+
+
+def _load_directory(raw_path: str) -> Dict:
     logger.debug(f"load_directory | POST path={raw_path}")
 
     memory_path = normalize_memory_reference(raw_path)
@@ -954,8 +1201,7 @@ async def load_directory(path: PathData) -> Dict:
         raise HTTPException(status_code=404, detail="Path is not a directory")
 
     try:
-        tree = await get_directory_tree_zarr(path=str(fs_path))
-        return tree
+        return _build_directory_tree_zarr(str(fs_path))
     except Exception as e:
         logger.error(
             f"load_directory | Error loading directory: {str(e)}", exc_info=True
@@ -998,6 +1244,7 @@ INTERNAL_META_KEYS: frozenset = frozenset(
         "qimchi_connect",
         "qimchi_connect_rows",
         "qimchi_connect_source",
+        "qimchi_qcodes_records",
     }
 )
 
@@ -1009,14 +1256,18 @@ PREFERRED_META_KEYS: list = [
     "Instruments Snapshot",
 ]
 
-# Expose stable QCoDeS metadata as one structured section.
+# Group QCoDeS run details separately from its raw metadata.
+QCODES_RUN_SECTION: str = "Run Information"
 QCODES_META_SECTION: str = "QCoDeS Metadata"
+QCODES_SUMMARY_KEYS: tuple[tuple[str, str], ...] = (
+    ("Experiment", "exp_name"),
+    ("Sample", "sample_name"),
+    ("Name", "ds_name"),
+    ("Records", "qimchi_qcodes_records"),
+)
 QCODES_META_KEYS: tuple[str, ...] = (
-    "ds_name",
-    "exp_name",
     "guid",
     "run_timestamp",
-    "sample_name",
     "snapshot",
 )
 
@@ -1053,9 +1304,9 @@ NON_QANARY_ATTR_KEYS: list = [
     "guid",
     "exp_name",
     "sample_name",
+    "ds_name",
     "run_timestamp",
     "completed_timestamp",
-    "qimchi_db_uuid",
     # Quantify
     "tuid",
     "name",
@@ -1068,7 +1319,8 @@ def build_attrs_payload(data: xr.Dataset) -> Dict:
     if not isinstance(metadata, dict):
         metadata = dict(metadata)
 
-    indeps: list = list(data.coords.keys())  # Coordinates -> independents
+    # Scalar coordinates cannot serve as sweep axes.
+    indeps: list = [name for name, coord in data.coords.items() if coord.ndim > 0]
     deps: list = list(data.data_vars.keys())  # Data variables -> dependents
 
     # Flat tables have no coord/var split: every column is both.
@@ -1078,6 +1330,9 @@ def build_attrs_payload(data: xr.Dataset) -> Dict:
         deps = [str(col) for col in tabular_columns]
 
     attr_json: dict = {}
+    elicit_summary = summary_attrs(metadata) if is_elicit(metadata) else {}
+    if elicit_summary:
+        metadata = {**metadata, **elicit_summary}
     for key in ATTR_KEYS:
         value = metadata.get(key, "N/A")
         attr_json[key] = (
@@ -1094,25 +1349,42 @@ def build_attrs_payload(data: xr.Dataset) -> Dict:
         value = metadata.get(key)
         if isinstance(value, (str, int, float, bool)):
             attr_json[key] = value
+    if "duration" in elicit_summary:
+        attr_json["duration"] = elicit_summary["duration"]
+    if metadata.get("guid") and "qimchi_qcodes_records" in metadata:
+        attr_json["records"] = metadata["qimchi_qcodes_records"]
 
-    # Which independents each dependent actually varies over, in coordinate order.
+    # Track each dependent's axes and each axis's dimensions. Axes on the
+    # same dimension form a line, not a grid.
     var_indeps: dict = {}
+    coord_dims: dict = {}
+    unlabelled: list = []
     if not (isinstance(tabular_columns, list) and tabular_columns):
         coord_dims = {
             str(name): tuple(str(dim) for dim in coord.dims)
             for name, coord in data.coords.items()
+            if coord.ndim > 0
         }
+        # Use position values for dimensions without coordinates.
+        labelled = {dims[0] for dims in coord_dims.values() if len(dims) == 1}
+        unlabelled = [str(dim) for dim in data.dims if str(dim) not in labelled]
+        indeps = indeps + unlabelled
+        coord_dims.update({dim: (dim,) for dim in unlabelled})
         for name, var in data.data_vars.items():
             dims = {str(dim) for dim in var.dims}
             var_indeps[str(name)] = [
                 coord_name
                 for coord_name, coord_dim_names in coord_dims.items()
-                if coord_dim_names and dims.issuperset(coord_dim_names)
+                if dims.issuperset(coord_dim_names)
             ]
 
     attr_json["independents"] = indeps
     attr_json["dependents"] = deps
     attr_json["variable_independents"] = var_indeps
+    attr_json["independent_dimensions"] = {
+        name: list(dims) for name, dims in coord_dims.items()
+    }
+    attr_json["unlabelled_dimensions"] = unlabelled
     return attr_json
 
 
@@ -1153,6 +1425,60 @@ async def get_meta_attrs(path: PathData) -> Dict:
             _close_dataset(data)
 
 
+def _metadata_sections(data: xr.Dataset) -> Dict:
+    metadata: dict = data.attrs
+
+    # Convert metadata to a dictionary if it's not already
+    if not isinstance(metadata, dict):
+        metadata = dict(metadata)
+
+    is_qcodes = bool(metadata.get("guid")) and any(
+        key in metadata for key in ("run_id", "ds_name", "qcodes_db_path")
+    )
+    if is_elicit(metadata):
+        meta_dict = elicit_metadata_sections(metadata, INTERNAL_META_KEYS)
+    elif is_qcodes:
+        run_info = {
+            label: metadata[attr]
+            for label, attr in QCODES_SUMMARY_KEYS
+            if attr in metadata and metadata[attr] is not None
+        }
+        meta_dict: dict = {QCODES_RUN_SECTION: run_info} if run_info else {}
+        qcodes_meta: dict = {}
+        for key in QCODES_META_KEYS:
+            if key not in metadata:
+                continue
+            value = metadata[key]
+            if key == "snapshot" and isinstance(value, str):
+                parsed_snapshot = _expand_json_string(value)
+                if parsed_snapshot is not None:
+                    value = parsed_snapshot
+            qcodes_meta[key] = value
+        meta_dict[QCODES_META_SECTION] = qcodes_meta
+    else:
+        qanary_sections: list = [key for key in PREFERRED_META_KEYS if key in metadata]
+        if qanary_sections:
+            # Qanary reserves this pane for its four metadata sections.
+            meta_dict = {key: metadata[key] for key in qanary_sections}
+        else:
+            # Other formats expose their remaining attrs directly.
+            meta_dict = {
+                key: metadata[key]
+                for key in sorted(metadata)
+                if key not in INTERNAL_META_KEYS
+            }
+
+    # Ensure metadata is JSON serializable
+    meta_json = {}
+    for k, v in meta_dict.items():
+        if isinstance(v, (str, int, float, bool, list, dict)):
+            meta_json[k] = v
+        else:
+            meta_json[k] = str(v)
+
+    return sanitize_for_json(meta_json)
+
+
 @router.post("/load-meta/")
 async def get_metadata(path: PathData) -> Dict:
     """Return a dataset's collapsible metadata sections."""
@@ -1164,51 +1490,8 @@ async def get_metadata(path: PathData) -> Dict:
 
     try:
         data = await _load_dataset_for_metadata(raw_path)
-        metadata: dict = data.attrs  # Metadata
-
-        # Convert metadata to a dictionary if it's not already
-        if not isinstance(metadata, dict):
-            metadata = dict(metadata)
-
-        is_qcodes = bool(metadata.get("guid")) and any(
-            key in metadata for key in ("run_id", "ds_name", "qcodes_db_path")
-        )
-        if is_qcodes:
-            qcodes_meta: dict = {}
-            for key in QCODES_META_KEYS:
-                if key not in metadata:
-                    continue
-                value = metadata[key]
-                if key == "snapshot" and isinstance(value, str):
-                    parsed_snapshot = _expand_json_string(value)
-                    if parsed_snapshot is not None:
-                        value = parsed_snapshot
-                qcodes_meta[key] = value
-            meta_dict: dict = {QCODES_META_SECTION: qcodes_meta}
-        else:
-            qanary_sections: list = [
-                key for key in PREFERRED_META_KEYS if key in metadata
-            ]
-            if qanary_sections:
-                # Qanary reserves this pane for its four metadata sections.
-                meta_dict = {key: metadata[key] for key in qanary_sections}
-            else:
-                # Other formats expose their remaining attrs directly.
-                meta_dict = {
-                    key: metadata[key]
-                    for key in sorted(metadata)
-                    if key not in INTERNAL_META_KEYS
-                }
-
-        # Ensure metadata is JSON serializable
-        meta_json = {}
-        for k, v in meta_dict.items():
-            if isinstance(v, (str, int, float, bool, list, dict)):
-                meta_json[k] = v
-            else:
-                meta_json[k] = str(v)
-
-        return sanitize_for_json(meta_json)
+        # A QCoDeS snapshot can be several megabytes of JSON.
+        return await asyncio.to_thread(_metadata_sections, data)
 
     except HTTPException:
         raise
@@ -1232,34 +1515,38 @@ def _parameter_display(value: object, unit: object) -> str:
     return f"{text} {unit_text}".strip()
 
 
+def _pinned_parameters(data: xr.Dataset, names: list[str]) -> Dict:
+    snapshot = data.attrs.get("Parameters Snapshot")
+    if isinstance(snapshot, str):
+        snapshot = _expand_json_string(snapshot)
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    if is_elicit(data.attrs):
+        snapshot = {**gate_parameters(data.attrs), **snapshot}
+
+    parameters = []
+    for name in names:
+        entry = snapshot.get(name)
+        if not isinstance(entry, dict):
+            parameters.append({"name": name, "missing": True})
+            continue
+        parameters.append(
+            {
+                "name": name,
+                "label": str(entry.get("label") or name),
+                "display": _parameter_display(entry.get("value"), entry.get("unit")),
+            }
+        )
+    return sanitize_for_json({"parameters": parameters})
+
+
 @router.post("/load-meta/parameters/")
 async def get_pinned_parameters(request: PinnedParametersRequest) -> Dict:
     """Return requested Parameters Snapshot entries in request order."""
     data: Optional[xr.Dataset] = None
     try:
         data = await _load_dataset_for_metadata(request.path)
-        snapshot = data.attrs.get("Parameters Snapshot")
-        if isinstance(snapshot, str):
-            snapshot = _expand_json_string(snapshot)
-        if not isinstance(snapshot, dict):
-            snapshot = {}
-
-        parameters = []
-        for name in request.names:
-            entry = snapshot.get(name)
-            if not isinstance(entry, dict):
-                parameters.append({"name": name, "missing": True})
-                continue
-            parameters.append(
-                {
-                    "name": name,
-                    "label": str(entry.get("label") or name),
-                    "display": _parameter_display(
-                        entry.get("value"), entry.get("unit")
-                    ),
-                }
-            )
-        return sanitize_for_json({"parameters": parameters})
+        return await asyncio.to_thread(_pinned_parameters, data, request.names)
     except HTTPException:
         raise
     except Exception as e:
@@ -1268,49 +1555,3 @@ async def get_pinned_parameters(request: PinnedParametersRequest) -> Dict:
     finally:
         if data is not None:
             _close_dataset(data)
-
-
-@router.post("/dataset-status/")
-async def get_dataset_status(data: PathData) -> Dict:
-    """Return a dataset's live status and modification metadata."""
-    try:
-        disk_path = (
-            resolve_to_disk_path(data.path)
-            if data.path.startswith(MEMORY_PROTOCOL)
-            else data.path
-        )
-        path = Path(disk_path)
-
-        if not path.exists():
-            logger.error(f"get_dataset_status | Dataset path does not exist: {path}")
-            raise HTTPException(status_code=404, detail="Dataset not found")
-
-        if path.is_dir():
-            last_modified = _get_dataset_last_modified(path)
-            size = _get_folder_size(path)
-        elif path.is_file():
-            last_modified = path.stat().st_mtime
-            size = path.stat().st_size
-        else:
-            raise HTTPException(status_code=400, detail="Path is not a dataset path")
-
-        return {
-            "success": True,
-            "path": str(path),
-            "last_modified": last_modified,
-            "last_modified_iso": datetime.fromtimestamp(last_modified).isoformat(),
-            "size": size,
-            "timestamp": _get_file_timestamp(path),
-        }
-
-    except HTTPException:
-        logger.error(f"get_dataset_status | HTTPException raised for path: {data.path}")
-        raise
-
-    except Exception as e:
-        logger.error(
-            f"get_dataset_status | Error getting dataset status for {data.path}: {str(e)}"
-        )
-        raise HTTPException(
-            status_code=500, detail=f"Error getting dataset status: {str(e)}"
-        )

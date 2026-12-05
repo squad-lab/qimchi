@@ -16,6 +16,12 @@ from sqlmodel import Session
 from api import notes
 from api.db_models import LOCAL_USER_ID, Note
 from api.models import NotesData, PathData
+from api.shared.identity import live_uuid
+
+
+def _key(path) -> str:
+    """Return the storage key for a measurement note."""
+    return notes._note_db_identity(str(path))[0]
 
 
 @pytest.fixture(autouse=True)
@@ -216,7 +222,7 @@ async def test_measurement_note_load_save_and_sidecar_import(tmp_path, monkeypat
     loaded = await notes.load_notes(PathData(path=str(measurement)))
     assert saved["message"] == "Notes saved successfully."
     assert loaded["notes"] == "saved text"
-    assert notes._db_get_note("run")[0] == "saved text"
+    assert notes._db_get_note(_key(measurement))[0] == "saved text"
 
     imported_measurement = measurement.with_name("legacy.zarr")
     imported_measurement.mkdir()
@@ -229,7 +235,7 @@ async def test_measurement_note_load_save_and_sidecar_import(tmp_path, monkeypat
 
     imported = await notes.load_notes(PathData(path=str(imported_measurement)))
     assert imported["notes"] == "legacy body"
-    assert notes._db_get_note("legacy")[0] == "legacy body"
+    assert notes._db_get_note(_key(imported_measurement))[0] == "legacy body"
 
 
 @pytest.mark.asyncio
@@ -252,7 +258,7 @@ async def test_live_measurement_notes_use_the_resolved_disk_path(tmp_path, monke
     assert blank["notes"] == ""
     assert saved["filename"] == "live-run"
     assert loaded["notes"] == "live note"
-    assert notes._db_get_note("live-run")[0] == "live note"
+    assert notes._db_get_note(live_uuid("live-run"))[0] == "live note"
     assert (measurement.parent / "live-run" / "live-run.md").is_file()
 
 
@@ -273,7 +279,7 @@ async def test_live_measurement_notes_work_without_a_disk_path(monkeypatch):
     assert blank["notes_path"] is None
     assert saved["path"] is None
     assert loaded["notes"] == "in-memory note"
-    assert notes._db_get_note("stream-only")[0] == "in-memory note"
+    assert notes._db_get_note(live_uuid("stream-only"))[0] == "in-memory note"
 
 
 @pytest.mark.asyncio
@@ -435,7 +441,7 @@ async def test_empty_save_with_no_note_writes_nothing(tmp_path, monkeypatch):
     assert saved["last_saved"] is None
     assert not notes_dir.exists()
     assert list(sample_dir.glob("*.md")) == []
-    assert notes._db_get_note("run") is None
+    assert notes._db_get_note(_key(measurement)) is None
 
 
 @pytest.mark.asyncio
@@ -449,7 +455,7 @@ async def test_first_non_empty_save_creates_the_sidecar(tmp_path, monkeypatch):
 
     assert notes_path.read_text(encoding="utf-8").endswith("first note")
     assert list((tmp_path / "sample").glob("*.md"))  # pooled rollup written
-    assert notes._db_get_note("run")[0] == "first note"
+    assert notes._db_get_note(_key(measurement))[0] == "first note"
     assert notes_dir.is_dir()
 
 
@@ -474,14 +480,14 @@ def test_sidecar_appears_only_with_the_first_non_empty_note(tmp_path, monkeypatc
     assert client.post("/save-notes/", json={**ref, "notes": ""}).status_code == 200
     assert client.post("/save-notes/", json={**ref, "notes": " \n"}).status_code == 200
     assert not notes_dir.exists()
-    assert notes._db_get_note("run") is None
+    assert notes._db_get_note(_key(measurement)) is None
 
     saved = client.post("/save-notes/", json={**ref, "notes": "first note"})
 
     assert saved.status_code == 200
     assert notes_dir.is_dir()
     assert notes_path.read_text(encoding="utf-8").endswith("first note")
-    assert notes._db_get_note("run")[0] == "first note"
+    assert notes._db_get_note(_key(measurement))[0] == "first note"
     assert client.post("/load-notes/", json=ref).json()["notes"] == "first note"
 
 
@@ -495,7 +501,7 @@ async def test_md_export_off_stores_the_note_without_a_sidecar(tmp_path, monkeyp
 
     await notes.save_notes(NotesData(path=str(measurement), notes="db only"))
 
-    assert notes._db_get_note("run")[0] == "db only"
+    assert notes._db_get_note(_key(measurement))[0] == "db only"
     assert not notes_dir.exists()
     assert list((tmp_path / "sample").glob("*.md")) == []
 
@@ -532,13 +538,52 @@ def test_append_measurement_note_goes_through_the_db(tmp_path, monkeypatch):
     measurement.mkdir(parents=True)
     monkeypatch.setattr(notes, "_read_dataset_names", lambda _path: (None, None))
     when = datetime(2026, 9, 13, tzinfo=timezone.utc)
-    notes._db_upsert_note("run", "existing text", when)
+    notes._db_upsert_note(_key(measurement), "existing text", when)
 
     notes.append_measurement_note(
         measurement, str(measurement), "![plot](run/img.png)", when
     )
 
-    assert notes._db_get_note("run")[0] == "existing text\n\n![plot](run/img.png)\n"
+    assert (
+        notes._db_get_note(_key(measurement))[0]
+        == "existing text\n\n![plot](run/img.png)\n"
+    )
+
+
+def test_notes_appended_at_the_same_time_are_all_kept(tmp_path, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    measurement = tmp_path / "sample" / "experiment" / "run.zarr"
+    measurement.mkdir(parents=True)
+    monkeypatch.setattr(notes, "_read_dataset_names", lambda _path: (None, None))
+    read_note = notes._db_get_note
+
+    def slow_read(*args):
+        # Give a second writer the chance to read the note before this one saves.
+        note = read_note(*args)
+        time.sleep(0.05)
+        return note
+
+    monkeypatch.setattr(notes, "_db_get_note", slow_read)
+    when = datetime(2026, 9, 13, tzinfo=timezone.utc)
+    start = threading.Barrier(4)
+
+    def append(index):
+        start.wait()
+        notes.append_measurement_note(
+            measurement, str(measurement), f"![plot](run/{index}.png)", when
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(append, range(4)))
+
+    body = read_note(_key(measurement))[0]
+    assert all(f"run/{index}.png" in body for index in range(4))
+    [pooled] = (tmp_path / "sample").glob("*.md")
+    pooled_text = pooled.read_text(encoding="utf-8")
+    assert all(f"run/{index}.png" in pooled_text for index in range(4))
 
 
 @pytest.mark.asyncio
@@ -557,40 +602,38 @@ async def test_measurement_note_db_errors_are_reported(tmp_path, monkeypatch):
     assert exc.value.status_code == 500
 
 
+def _qcodes_database(path, guids: dict[int, str]) -> None:
+    import sqlite3
+
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE runs (run_id INTEGER, name TEXT, result_table_name TEXT, "
+            "run_timestamp REAL, guid TEXT)"
+        )
+        for run_id, guid in guids.items():
+            connection.execute(
+                "INSERT INTO runs VALUES (?, ?, ?, ?, ?)",
+                (run_id, f"run{run_id}", f"results-{run_id}", 1.7e9, guid),
+            )
+    connection.close()
+
+
 @pytest.mark.asyncio
-async def test_qcodes_notes_are_keyed_by_qimchi_uuid_and_run(tmp_path, monkeypatch):
-    """Runs share a measurement UID without overwriting each other's notes."""
+async def test_qcodes_notes_are_keyed_by_run_guid(tmp_path, monkeypatch):
+    """Keep run notes separate and preserve them when the database moves."""
     monkeypatch.setattr(notes, "_MD_EXPORT_ENABLED", True)
     db_path = tmp_path / "measurements.db"
-    db_path.write_bytes(b"qcodes")
+    _qcodes_database(db_path, {7: "guid-7", 8: "guid-8"})
 
-    overall = NotesData(path=str(db_path), uuid="qimchi-uid", notes="database note")
-    run_7 = NotesData(
-        path=f"{db_path}#run_id=7",
-        uuid="qimchi-uid",
-        run_id=7,
-        notes="run seven",
-    )
-    run_8 = NotesData(
-        path=f"{db_path}#run_id=8",
-        uuid="qimchi-uid",
-        run_id=8,
-        notes="run eight",
+    await notes.save_notes(NotesData(path=str(db_path), notes="database note"))
+    await notes.save_notes(NotesData(path=f"{db_path}#run_id=7", notes="run seven"))
+    await notes.save_notes(
+        NotesData(path=f"{db_path}#run_id=8", run_id=8, notes="run eight")
     )
 
-    await notes.save_notes(overall)
-    await notes.save_notes(run_7)
-    await notes.save_notes(run_8)
-
-    assert notes._db_get_note("qimchi-uid", 0)[0] == "database note"
-    assert notes._db_get_note("qimchi-uid", 7)[0] == "run seven"
-    assert notes._db_get_note("qimchi-uid", 8)[0] == "run eight"
-    assert (
-        await notes.load_notes(
-            PathData(path=f"{db_path}#run_id=7", uuid="qimchi-uid", run_id=7)
-        )
-    )["notes"] == "run seven"
-    pooled = await notes.load_notes(PathData(path=str(db_path), uuid="qimchi-uid"))
+    assert notes._db_get_note("guid-7")[0] == "run seven"
+    assert notes._db_get_note("guid-8")[0] == "run eight"
+    pooled = await notes.load_notes(PathData(path=str(db_path)))
     assert "## Run 7" in pooled["notes"]
     assert "run seven" in pooled["notes"]
     assert "## Run 8" in pooled["notes"]
@@ -600,23 +643,21 @@ async def test_qcodes_notes_are_keyed_by_qimchi_uuid_and_run(tmp_path, monkeypat
     # QCoDeS notes stay in Qimchi's DB even when markdown export is enabled.
     assert list(tmp_path.rglob("*.md")) == []
 
+    moved = tmp_path / "elsewhere" / "renamed.db"
+    moved.parent.mkdir()
+    db_path.rename(moved)
+    loaded = await notes.load_notes(PathData(path=f"{moved}#run_id=7"))
+    assert loaded["notes"] == "run seven"
+
 
 @pytest.mark.asyncio
-async def test_qcodes_notes_reject_missing_or_mismatched_identity(tmp_path):
+async def test_qcodes_notes_reject_a_mismatched_run(tmp_path):
     db_path = tmp_path / "measurements.db"
-    db_path.write_bytes(b"qcodes")
-
-    with pytest.raises(HTTPException, match="require the measurement UUID"):
-        await notes.load_notes(PathData(path=f"{db_path}#run_id=7"))
+    _qcodes_database(db_path, {7: "guid-7"})
 
     with pytest.raises(HTTPException, match="does not match"):
         await notes.save_notes(
-            NotesData(
-                path=f"{db_path}#run_id=7",
-                uuid="qimchi-uid",
-                run_id=8,
-                notes="wrong run",
-            )
+            NotesData(path=f"{db_path}#run_id=7", run_id=8, notes="wrong run")
         )
 
 

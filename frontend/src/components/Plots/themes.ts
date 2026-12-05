@@ -99,13 +99,14 @@ export const applyThemeToLayout = (layout: Partial<Layout>, theme: PlotTheme): P
     },
     xaxis: {
       ...layout.xaxis,
-      gridcolor: theme.colors.grid,
-      tickcolor: theme.colors.tick,
+      // A color set on the layout was picked in Appearance; the rest follow the theme.
+      gridcolor: layout.xaxis?.gridcolor ?? theme.colors.grid,
+      tickcolor: layout.xaxis?.tickcolor ?? theme.colors.tick,
       // Keep minor divisions dimmer than major ones.
       minor: {
         ...layout.xaxis?.minor,
-        gridcolor: theme.colors.gridMinor,
-        tickcolor: theme.colors.tickMinor,
+        gridcolor: layout.xaxis?.minor?.gridcolor ?? theme.colors.gridMinor,
+        tickcolor: layout.xaxis?.minor?.tickcolor ?? theme.colors.tickMinor,
       },
       zerolinecolor: theme.colors.zeroline,
       tickfont: {
@@ -126,12 +127,12 @@ export const applyThemeToLayout = (layout: Partial<Layout>, theme: PlotTheme): P
     },
     yaxis: {
       ...layout.yaxis,
-      gridcolor: theme.colors.grid,
-      tickcolor: theme.colors.tick,
+      gridcolor: layout.yaxis?.gridcolor ?? theme.colors.grid,
+      tickcolor: layout.yaxis?.tickcolor ?? theme.colors.tick,
       minor: {
         ...layout.yaxis?.minor,
-        gridcolor: theme.colors.gridMinor,
-        tickcolor: theme.colors.tickMinor,
+        gridcolor: layout.yaxis?.minor?.gridcolor ?? theme.colors.gridMinor,
+        tickcolor: layout.yaxis?.minor?.tickcolor ?? theme.colors.tickMinor,
       },
       zerolinecolor: theme.colors.zeroline,
       tickfont: {

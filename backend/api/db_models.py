@@ -136,6 +136,8 @@ class Tag(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", index=True)
     name: str
+    # "#rrggbb", or None for the default color.
+    color: str | None = None
 
 
 class MeasurementTag(SQLModel, table=True):
@@ -163,11 +165,28 @@ class FilterPreset(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=_utcnow)
 
 
+class PlotSetup(SQLModel, table=True):
+    """A named set of plot configurations without measurement paths."""
+
+    __tablename__ = "plot_setups"
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_plot_setups_user_name"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    name: str
+    setup_json: str = "{}"
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 class DatasetScanCache(SQLModel, table=True):
     """
     Node-local Explorer scan cache keyed by absolute path.
 
-    Size and mtime remain valid while the store fingerprint matches.
+    Size, mtime and DataTree nodes remain valid while the store fingerprint
+    matches. ``datatree_nodes`` stores the container's nodes, ``[]`` for a
+    single dataset, or NULL before the container has been checked.
     """
 
     __tablename__ = "dataset_scan_cache"
@@ -176,4 +195,26 @@ class DatasetScanCache(SQLModel, table=True):
     fingerprint: str
     size_bytes: int = 0
     last_modified: float = 0.0
+    datatree_nodes: str | None = None
+    # The file key (``file:<hash>``), or ``live:<id>`` for a live measurement,
+    # plus the fingerprint used to read the key.
+    file_key: str | None = Field(default=None, index=True)
+    key_fingerprint: str | None = None
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class MeasurementKey(SQLModel, table=True):
+    """
+    Map a file key or live measurement ID to a measurement.
+
+    ``key`` is ``file:<hash>`` for a whole file, ``file:<hash>#/group`` for a
+    group within it, or ``live:<measurement id>``. Identity follows file
+    contents rather than paths.
+    """
+
+    __tablename__ = "measurement_keys"
+
+    key: str = Field(primary_key=True)
+    uuid: str = Field(index=True)
+    origin: str
     updated_at: datetime = Field(default_factory=_utcnow)

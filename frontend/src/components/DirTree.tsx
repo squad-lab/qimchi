@@ -8,6 +8,7 @@ import {
   forwardRef,
   useImperativeHandle,
 } from "react";
+import type { CSSProperties } from "react";
 import axios from "axios";
 import { createPortal } from "react-dom";
 import { PROD_BACKEND_URL } from "../config";
@@ -59,7 +60,9 @@ import {
   HeartCrack,
   Trash2,
   Tag as TagIcon,
+  Tags as TagsIcon,
   Grid3x3,
+  ListTree,
 } from "lucide-react";
 
 // Local imports
@@ -73,21 +76,24 @@ import {
   isPathTrashed,
   useLibraryStore,
   normalizePath,
+  type VirtualParents,
 } from "../stores/libraryStore";
 import TagPopover from "./TagPopover";
+import { tagIconColor } from "../utils/tagColors";
 import TagFilterMenu from "./TagFilterMenu";
 import Tooltip from "./Tooltip";
 import RibbonFlyout from "./Plots/RibbonFlyout";
 import { BasketItem } from "./Basket";
 import { useShortcut } from "../hooks/useGlobalShortcuts";
 import { useSettingsStore } from "../stores/settingsStore";
+import { explorerTimeTooltip, formatExplorerTime } from "../utils/explorerTime";
 import {
   detectDatasetKind,
   isDatasetNode,
   isDatasetPath,
   isSqliteContainerPath,
 } from "../utils/datasetPaths";
-import { finishArchiveDownload } from "../utils/download";
+import { downloadMessage, finishArchiveDownload } from "../utils/download";
 import { formatQanaryDatasetName } from "../utils/measurementDisplay";
 
 // Global cache to persist data across component mounts/unmounts
@@ -152,19 +158,6 @@ interface DirTreeProps {
 // row component stays untouched by the width state.
 const WIDE_LAYOUT_MIN_WIDTH = 640;
 
-// Fixed-width, locale-independent stamp: the column is a scan-and-compare aid,
-// so a stable "2026-03-14 08:32" beats a localised string that changes length
-// with the month name and gets truncated mid-word.
-const pad = (value: number) => String(value).padStart(2, "0");
-
-const formatRowTimestamp = (timestamp?: Date) => {
-  if (!timestamp || Number.isNaN(timestamp.getTime())) return "";
-  const date = `${timestamp.getFullYear()}-${pad(timestamp.getMonth() + 1)}-${pad(
-    timestamp.getDate(),
-  )}`;
-  return `${date} ${pad(timestamp.getHours())}:${pad(timestamp.getMinutes())}`;
-};
-
 const DirTree = ({
   path,
   onSelectNode,
@@ -221,6 +214,8 @@ const DirTree = ({
   const libraryTags = useLibraryStore((s) => s.tags);
   const setFilterHeartedOnly = useLibraryStore((s) => s.setFilterHeartedOnly);
   const setShowTrashed = useLibraryStore((s) => s.setShowTrashed);
+  const setVirtualParents = useLibraryStore((s) => s.setVirtualParents);
+  const setPathUuids = useLibraryStore((s) => s.setPathUuids);
   const toggleSelectedTag = useLibraryStore((s) => s.toggleSelectedTag);
   const applyHeartMany = useLibraryStore((s) => s.applyHeartMany);
   const applyTrashMany = useLibraryStore((s) => s.applyTrashMany);
@@ -228,6 +223,7 @@ const DirTree = ({
   const createLibraryTag = useLibraryStore((s) => s.createTag);
   const renameLibraryTag = useLibraryStore((s) => s.renameTag);
   const deleteLibraryTag = useLibraryStore((s) => s.deleteTag);
+  const setLibraryTagColor = useLibraryStore((s) => s.setTagColor);
   const [bulkTagAnchor, setBulkTagAnchor] = useState<HTMLElement | null>(null);
   const clearSelectedTags = useLibraryStore((s) => s.clearSelectedTags);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
@@ -694,6 +690,33 @@ const DirTree = ({
     return index;
   }, [apiData]);
 
+  // Record uuids for each measurement node, so that its marks follow it when its
+  // file moves, and the date-group ancestry of QCoDeS runs, so folder actions
+  // include them.
+  useEffect(() => {
+    const parents: VirtualParents = {};
+    const uuids: Record<string, string> = {};
+    const walk = (nodes: TreeNode[], parentKey: string | null) => {
+      nodes.forEach((node) => {
+        const key = normalizePath(node.path);
+        if (node.uuid) uuids[key] = node.uuid;
+        if (
+          parentKey &&
+          key !== parentKey &&
+          !key.startsWith(`${parentKey}/`) &&
+          !key.startsWith(`${parentKey}#`)
+        ) {
+          parents[key] = parentKey;
+        }
+        if (node.children) walk(node.children, key);
+      });
+    };
+    walk(apiData, null);
+    setPathUuids(uuids);
+    const current = useLibraryStore.getState().virtualParents;
+    if (JSON.stringify(current) !== JSON.stringify(parents)) setVirtualParents(parents);
+  }, [apiData, setVirtualParents, setPathUuids]);
+
   // Which nodes survive the current filters. Kept separate from ordering so
   // changing the sort or its direction does not re-run every predicate over
   // the whole tree, and so a keystroke sorts only the survivors.
@@ -1023,8 +1046,8 @@ const DirTree = ({
     try {
       e.stopPropagation();
 
-      const libraryStates = useLibraryStore.getState().statesByPath;
-      if (isPathTrashed(libraryStates, node.path)) {
+      const { statesByPath: libraryStates, virtualParents } = useLibraryStore.getState();
+      if (isPathTrashed(libraryStates, node.path, virtualParents)) {
         e.preventDefault();
         showToast("Restore this item or its parent folder before dragging it.", "warning");
         return;
@@ -1043,7 +1066,7 @@ const DirTree = ({
 
       // Process each item to drag
       itemsToDrag.forEach((item) => {
-        if (isPathTrashed(libraryStates, item.path)) return;
+        if (isPathTrashed(libraryStates, item.path, virtualParents)) return;
         if (item.type === "file") {
           // For files, add them directly
           validItemsToDrag.push(item);
@@ -1051,7 +1074,8 @@ const DirTree = ({
           // For folders, add all direct children that are dataset files.
           const folderChildren = item.children || [];
           const datasetChildren = folderChildren.filter(
-            (child) => isDatasetNode(child) && !isPathTrashed(libraryStates, child.path),
+            (child) =>
+              isDatasetNode(child) && !isPathTrashed(libraryStates, child.path, virtualParents),
           );
           validItemsToDrag.push(...datasetChildren);
         }
@@ -1095,10 +1119,12 @@ const DirTree = ({
     console.log("Double clicked node:", node.id);
 
     if (node.type === "folder") {
-      const isQcodesDateFolder =
-        node.tags?.includes("qcodes-date") === true || node.path.includes("#date=");
-      if (isQcodesDateFolder) {
-        // Virtual date folders inside sqlite/qcodes trees are only for visual grouping.
+      const isVirtualFolder =
+        node.tags?.includes("qcodes-date") === true ||
+        node.path.includes("#date=") ||
+        node.path.includes("#dt_group=");
+      if (isVirtualFolder) {
+        // QCoDeS dates and DataTree groups are virtual folders inside a file.
         // They should not mutate the explorer path.
         return;
       }
@@ -1119,7 +1145,8 @@ const DirTree = ({
       // If already in basket, remove it
       onRemoveBasketItem?.(node.id);
     } else {
-      if (isPathTrashed(useLibraryStore.getState().statesByPath, node.path)) {
+      const { statesByPath, virtualParents } = useLibraryStore.getState();
+      if (isPathTrashed(statesByPath, node.path, virtualParents)) {
         showToast("Restore this measurement or its parent folder before adding it.", "warning");
         return;
       }
@@ -1144,10 +1171,10 @@ const DirTree = ({
   // Add all selected files to basket (only files, not folders)
   const handleAddAllSelectedToBasket = () => {
     const selectedNodes = getSelectedNodes();
-    const libraryStates = useLibraryStore.getState().statesByPath;
+    const { statesByPath: libraryStates, virtualParents } = useLibraryStore.getState();
     // Filter to only files for basket functionality
     const selectedFiles = selectedNodes.filter(
-      (node) => node.type === "file" && !isPathTrashed(libraryStates, node.path),
+      (node) => node.type === "file" && !isPathTrashed(libraryStates, node.path, virtualParents),
     );
     selectedFiles.forEach((node) => {
       if (!basketItems.some((item) => item.id === node.id)) {
@@ -1251,10 +1278,7 @@ const DirTree = ({
           : `selected_items_${new Date().toISOString().split("T")[0]}.zip`;
       const result = finishArchiveDownload(response, filename);
       console.log("Download initiated successfully");
-      showToast(
-        result.savedTo ? `Saved to ${result.savedTo}` : "Download started successfully",
-        "success",
-      );
+      showToast(downloadMessage(result, "Download started successfully"), "success");
     } catch (error) {
       console.error("Error downloading selected items:", error);
       showToast("Failed to download selected items", "error");
@@ -1276,10 +1300,7 @@ const DirTree = ({
       const filename = `${node.name}.zip`;
       const result = finishArchiveDownload(response, filename);
       console.log("Folder download initiated successfully");
-      showToast(
-        result.savedTo ? `Saved to ${result.savedTo}` : "Folder download started successfully",
-        "success",
-      );
+      showToast(downloadMessage(result, "Folder download started successfully"), "success");
     } catch (error) {
       console.error("Error downloading folder:", error);
       showToast("Failed to download folder", "error");
@@ -1381,6 +1402,9 @@ const DirTree = ({
       }
     }
   }, [tree, visibleNodes, onSelectNode]);
+
+  useShortcut("dataset-previous", () => handleCycleDataset("prev"));
+  useShortcut("dataset-next", () => handleCycleDataset("next"));
 
   // Global R keybind mapped to refresh-dir in useGlobalShortcuts
   useShortcut("refresh-dir", () => {
@@ -1662,7 +1686,7 @@ const DirTree = ({
             <Tooltip
               content={
                 isCyclingEnabled()
-                  ? `Previous dataset (${getCurrentDatasetIndex() + 1}/${getTotalDatasets()})`
+                  ? `Previous dataset (${getCurrentDatasetIndex() + 1}/${getTotalDatasets()}) · Alt+↑`
                   : "Add exactly one dataset to basket to enable cycling"
               }
               position="top"
@@ -1681,7 +1705,7 @@ const DirTree = ({
             <Tooltip
               content={
                 isCyclingEnabled()
-                  ? `Next dataset (${getCurrentDatasetIndex() + 1}/${getTotalDatasets()})`
+                  ? `Next dataset (${getCurrentDatasetIndex() + 1}/${getTotalDatasets()}) · Alt+↓`
                   : "Add exactly one dataset to basket to enable cycling"
               }
               position="top"
@@ -1794,6 +1818,7 @@ const DirTree = ({
             onToggle={(tagId) => void handleBulkTag(tagId)}
             onCreate={createLibraryTag}
             onRename={renameLibraryTag}
+            onColor={setLibraryTagColor}
             onDelete={deleteLibraryTag}
             onClose={() => setBulkTagAnchor(null)}
           />
@@ -2166,26 +2191,30 @@ const TreeItemComponent = ({
   const isFocused = item.isFocused();
   const isSelected = item.isSelected();
   const isFolder = item.isFolder();
+  const isFileContainer = isFolder && !nodeData.path.includes("#") && isDatasetPath(nodeData.path);
   const isSqliteContainerNode =
     isSqliteContainerPath(nodeData.path) && !nodeData.path.includes("#");
   const isDatasetLeafNode = isDatasetNode(nodeData) && !isSqliteContainerNode;
   const datasetKind = detectDatasetKind(nodeData.path, nodeData.tags);
   const displayName = isDatasetLeafNode ? formatQanaryDatasetName(nodeData.name) : nodeData.name;
+  const timeZone = useSettingsStore((state) => state.settings.explorer.timeZone);
+  const showSeconds = useSettingsStore((state) => state.settings.explorer.showSeconds);
   // Library (heart/trash) state for this node, keyed by normalized path.
   const libState = useLibraryStore((s) => s.statesByPath[normalizePath(nodeData.path)]);
   // Inside a trashed folder: shown as trashed, but only the folder can restore it.
   const inTrashedFolder = useLibraryStore(
-    (s) => !libState?.trashed && inheritedState(s.statesByPath, nodeData.path).trashed,
+    (s) =>
+      !libState?.trashed && inheritedState(s.statesByPath, nodeData.path, s.virtualParents).trashed,
   );
   const inHeartedFolder = useLibraryStore(
     (s) =>
       !libState?.hearted &&
-      inheritedState(s.statesByPath, nodeData.path).hearted &&
-      !effectiveState(s.statesByPath, nodeData.path).trashed,
+      inheritedState(s.statesByPath, nodeData.path, s.virtualParents).hearted &&
+      !effectiveState(s.statesByPath, nodeData.path, s.virtualParents).trashed,
   );
   const isEffectivelyTrashed = Boolean(libState?.trashed || inTrashedFolder);
   const isEffectivelyHearted = useLibraryStore(
-    (s) => effectiveState(s.statesByPath, nodeData.path).hearted,
+    (s) => effectiveState(s.statesByPath, nodeData.path, s.virtualParents).hearted,
   );
   const hasMarks = Boolean(
     libState?.hearted || libState?.trashed || (libState?.tags?.length ?? 0) > 0,
@@ -2197,6 +2226,12 @@ const TreeItemComponent = ({
   const createTag = useLibraryStore((s) => s.createTag);
   const renameTag = useLibraryStore((s) => s.renameTag);
   const deleteTag = useLibraryStore((s) => s.deleteTag);
+  const setTagColor = useLibraryStore((s) => s.setTagColor);
+  const tagColor = tagIconColor(libState?.tags, allTags);
+  const tagCount = libState?.tags?.length ?? 0;
+  const rowTags = (libState?.tags ?? [])
+    .map((id) => allTags.find((tag) => tag.id === id))
+    .filter((tag): tag is NonNullable<typeof tag> => Boolean(tag));
   const [tagAnchor, setTagAnchor] = useState<HTMLElement | null>(null);
   const isSampleFolder =
     isFolder &&
@@ -2244,7 +2279,7 @@ const TreeItemComponent = ({
     );
   };
 
-  // One colour per dataset kind, the same in both themes (see the
+  // One color per dataset kind, the same in both themes (see the
   // --qimchi-icon-* tokens): the icon is how a kind is recognised, so it
   // should not change identity when the theme flips.
   const renderDatasetIcon = () => {
@@ -2389,13 +2424,17 @@ const TreeItemComponent = ({
             setTagAnchor((a) => (a ? null : el));
           }}
           className={`qimchi-dark-hover-plain p-1 rounded transition-colors shrink-0 ${
-            (libState?.tags?.length ?? 0) > 0
-              ? "text-indigo-600 hover:bg-indigo-50"
-              : "text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+            tagCount > 1
+              ? "text-gray-600 hover:bg-gray-100 dark:text-gray-300"
+              : tagCount === 1
+                ? "text-indigo-600 hover:bg-indigo-50"
+                : "text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
           }`}
+          style={tagColor ? { color: tagColor } : undefined}
           aria-label="Edit tags"
+          data-tag-count={tagCount}
         >
-          <TagIcon size={14} />
+          {tagCount > 1 ? <TagsIcon size={14} /> : <TagIcon size={14} />}
         </button>
       </Tooltip>
       {tagAnchor && (
@@ -2406,6 +2445,7 @@ const TreeItemComponent = ({
           onToggle={(tagId) => toggleTag(nodeData.path, tagId, isFolder)}
           onCreate={createTag}
           onRename={renameTag}
+          onColor={setTagColor}
           onDelete={deleteTag}
           onClose={() => setTagAnchor(null)}
         />
@@ -2480,7 +2520,10 @@ const TreeItemComponent = ({
 
         {/* File/Folder Icon */}
         <span className="mr-2 shrink-0 text-sm">
-          {isFolder ? (
+          {/* DataTrees and QCoDeS databases open like folders but keep format-specific icons. */}
+          {isFileContainer && nodeData.tags?.includes("datatree") ? (
+            <ListTree size={16} className="text-[var(--qimchi-icon-datatree)]" />
+          ) : isFolder && !isFileContainer ? (
             isExpanded ? (
               <FolderOpenIcon size={16} className="text-blue-500" />
             ) : (
@@ -2510,6 +2553,20 @@ const TreeItemComponent = ({
                 RUNS
               </span>
             )}
+            {/* Wide layout only, like the date column. */}
+            {rowTags.length > 0 && (
+              <span className="qimchi-row-tags min-w-0 items-center gap-1 overflow-hidden">
+                {rowTags.map((tag) => (
+                  <span
+                    key={tag.id}
+                    className="qimchi-row-tag shrink-0 truncate rounded-full border px-1.5 text-[0.625rem] leading-4"
+                    style={{ "--tag-color": tag.color ?? "#64748b" } as CSSProperties}
+                  >
+                    #{tag.name}
+                  </span>
+                ))}
+              </span>
+            )}
           </div>
           {/* </Tooltip> */}
         </div>
@@ -2519,8 +2576,11 @@ const TreeItemComponent = ({
           being hidden behind the Metadata panel. Shown by CSS when the DirTree
           root carries .qimchi-dirtree-wide. */}
       <div className="qimchi-row-meta shrink-0 items-center pr-3 text-xs text-gray-500 tabular-nums">
-        <span className="w-40 whitespace-nowrap text-right">
-          {formatRowTimestamp(nodeData.timestamp)}
+        <span
+          className="w-40 whitespace-nowrap text-right"
+          title={explorerTimeTooltip(nodeData.timestamp)}
+        >
+          {formatExplorerTime(nodeData.timestamp, timeZone, showSeconds)}
         </span>
       </div>
 

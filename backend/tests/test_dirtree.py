@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -266,6 +267,33 @@ async def test_load_directory_sqlite_file_returns_virtual_run_tree(
 
 
 @pytest.mark.asyncio
+async def test_qcodes_runs_show_when_they_started_not_when_the_file_changed(
+    tmp_path, monkeypatch
+):
+    db_file = tmp_path / "runs.db"
+    db_file.write_text("placeholder")
+    runs = [
+        {"run_id": 3, "name": "c", "run_timestamp": 1710003600.0},
+        {"run_id": 2, "name": "b", "run_timestamp": 1710000000.0},
+        {"run_id": 1, "name": "a", "run_timestamp": None},
+    ]
+    monkeypatch.setattr(dirtree, "list_qcodes_runs", lambda _p: runs)
+
+    tree = await dirtree.load_directory(PathData(path=str(db_file)))
+
+    started = {
+        child["metadata"]["run_id"]: child["timestamp"]
+        for day in tree["children"]
+        for child in day["children"]
+    }
+    assert started[3] == datetime.fromtimestamp(1710003600.0, timezone.utc).isoformat()
+    assert started[2] == datetime.fromtimestamp(1710000000.0, timezone.utc).isoformat()
+    assert started[1] == dirtree._get_file_timestamp(db_file)
+    day = next(d for d in tree["children"] if d["name"] == "2024-03-09")
+    assert day["timestamp"] == started[3]
+
+
+@pytest.mark.asyncio
 async def test_load_directory_datatree_file_returns_virtual_tree(tmp_path, monkeypatch):
     nc_file = tmp_path / "tree.nc"
     nc_file.write_text("placeholder")
@@ -288,8 +316,8 @@ async def test_load_directory_datatree_file_returns_virtual_tree(tmp_path, monke
     group = tree["children"][0]
     assert group["name"] == "group"
     assert group["type"] == "folder"
-    # Non-leaf nodes are visual structuring nodes, not direct dataset refs.
-    assert group["path"] == str(nc_file)
+    # Groups are folders with their own reference, not datasets.
+    assert group["path"] == f"{nc_file}#dt_group=/group"
 
     run_node = group["children"][0]
     assert run_node["type"] == "file"

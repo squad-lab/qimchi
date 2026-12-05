@@ -1,4 +1,5 @@
 import type { PlotAppearanceSettings } from "../components/types";
+import { DATE_FORMATS, type DateFormat } from "../utils/measurementDate";
 import {
   FACTORY_APPEARANCE_SETTINGS,
   mergeAppearanceDefaults,
@@ -7,6 +8,7 @@ import {
 export type ThemePreference = "system" | "light" | "dark";
 export type PlotWidthPercent = 33 | 50 | 66 | 100;
 export type ExplorerSort = "name" | "timestamp" | "size" | "chrono";
+export type ExplorerTimeZone = "utc" | "local";
 export type ExportFormat = "png" | "svg";
 export type ExportVariant = "light" | "dark";
 /** Which plots adding a measurement creates. */
@@ -22,6 +24,12 @@ export const LIVE_REFRESH_STEPS = Array.from(
   { length: (LIVE_REFRESH_MAX_MS - LIVE_REFRESH_MIN_MS) / LIVE_REFRESH_STEP_MS + 1 },
   (_, i) => LIVE_REFRESH_MIN_MS + i * LIVE_REFRESH_STEP_MS,
 );
+/** Saved order and visibility for one plot type's filter list. */
+export interface FilterListSettings {
+  order: string[];
+  hidden: string[];
+}
+
 export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
 
 export interface UserSettings {
@@ -31,6 +39,8 @@ export interface UserSettings {
     plotWidth: PlotWidthPercent;
     /** Whether the first-launch walkthrough has been offered. */
     walkthroughSeen: boolean;
+    /** Last release whose highlights the user opened, such as "0.7.3". */
+    lastSeenVersion: string;
   };
   plots: {
     plottingBehaviour: PlottingBehaviour;
@@ -43,9 +53,21 @@ export interface UserSettings {
     lineCutMarkerStep: number;
     /** Maximum number of closed plots retained for reopening. */
     closedPlotsLimit: number;
+    /** Whether the color histogram's bars use a log scale. */
+    colorHistogramLogCounts: boolean;
+    /** Whether each plot shows when its measurement started. */
+    showDate: boolean;
+    /** Date format used by plots and Basket details. */
+    dateFormat: DateFormat;
+    /** Whether plot dates include seconds. */
+    dateSeconds: boolean;
   };
   explorer: {
     sortBy: ExplorerSort;
+    /** Time zone of the dates and times shown in the Explorer. */
+    timeZone: ExplorerTimeZone;
+    /** Whether Explorer times include seconds. */
+    showSeconds: boolean;
   };
   live: {
     autoAddToBasket: boolean;
@@ -68,6 +90,10 @@ export interface UserSettings {
     /** Include timings.json in export archives. */
     exportTimings: boolean;
   };
+  filters: {
+    heatmap: FilterListSettings;
+    line: FilterListSettings;
+  };
   appearance: {
     heatmap: PlotAppearanceSettings;
     line: PlotAppearanceSettings;
@@ -81,7 +107,13 @@ export const CLOSED_PLOTS_LIMIT = { min: 1, max: 100, recommended: 25 } as const
 export const LINE_CUT_MARKER_STEPS = [2, 3, 5, 10, 20] as const;
 
 export const FACTORY_SETTINGS: UserSettings = {
-  general: { theme: "system", zoom: 1, plotWidth: 50, walkthroughSeen: false },
+  general: {
+    theme: "system",
+    zoom: 1,
+    plotWidth: 50,
+    walkthroughSeen: false,
+    lastSeenVersion: "",
+  },
   plots: {
     plottingBehaviour: "heatmapOrLine",
     squarify: false,
@@ -89,12 +121,17 @@ export const FACTORY_SETTINGS: UserSettings = {
     lineCutDirection: "horizontal",
     lineCutMarkerStep: 5,
     closedPlotsLimit: 25,
+    colorHistogramLogCounts: true,
+    showDate: true,
+    dateFormat: "DD-MM-YYYY HH:mm:ss",
+    dateSeconds: true,
   },
-  explorer: { sortBy: "timestamp" },
+  explorer: { sortBy: "timestamp", timeZone: "utc", showSeconds: false },
   live: { autoAddToBasket: true, minRefreshMs: 300 },
   export: { formats: ["png", "svg"], variants: ["light", "dark"], scale: null, folder: null },
   desktop: { checkForUpdates: true, previewReleases: false },
   developer: { exportTimings: false },
+  filters: { heatmap: { order: [], hidden: [] }, line: { order: [], hidden: [] } },
   appearance: { heatmap: FACTORY_APPEARANCE_SETTINGS, line: FACTORY_APPEARANCE_SETTINGS },
 };
 
@@ -113,11 +150,21 @@ const ENUM_LEAVES: Record<string, readonly unknown[]> = {
   "general.theme": ["system", "light", "dark"],
   "general.plotWidth": PLOT_WIDTHS,
   "explorer.sortBy": ["name", "timestamp", "size", "chrono"],
+  "explorer.timeZone": ["utc", "local"],
   "plots.plottingBehaviour": ["heatmapOrLine", "both", "none"],
   "plots.lineCutDirection": ["horizontal", "vertical", "oblique"],
   "plots.lineCutMarkerStep": LINE_CUT_MARKER_STEPS,
+  "plots.dateFormat": DATE_FORMATS,
   "live.minRefreshMs": LIVE_REFRESH_STEPS,
 };
+
+// Filter-key lists accept strings only.
+const STRING_LIST_LEAVES = new Set([
+  "filters.heatmap.order",
+  "filters.heatmap.hidden",
+  "filters.line.order",
+  "filters.line.hidden",
+]);
 
 // Allowed ranges for integer settings.
 const INTEGER_LEAVES: Record<string, readonly [number, number]> = {
@@ -150,7 +197,12 @@ export const resolveSettings = (stored: unknown): UserSettings => {
       return value === null || typeof value === NULLABLE_LEAF_TYPES[path] ? value : def;
     }
     if (Array.isArray(def)) {
-      return Array.isArray(value) && value.length > 0 ? value : def;
+      if (!Array.isArray(value) || value.length === 0) return def;
+      if (STRING_LIST_LEAVES.has(path)) {
+        const strings = value.filter((item): item is string => typeof item === "string");
+        return strings.length > 0 ? [...new Set(strings)] : def;
+      }
+      return value;
     }
     return typeof value === typeof def ? value : def;
   };

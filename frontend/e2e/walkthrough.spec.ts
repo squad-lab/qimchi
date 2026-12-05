@@ -169,6 +169,9 @@ async function mockDemoApi(page: Page): Promise<DemoApi> {
   return state;
 }
 
+// Allow enough time for the full walkthrough, which takes about 30 seconds.
+test.describe.configure({ timeout: 60_000 });
+
 const card = (page: Page) => page.locator(".driver-popover");
 const cardTitle = (page: Page) => page.locator(".driver-popover-title");
 const cardButton = (page: Page, name: string) => card(page).getByRole("button", { name });
@@ -284,6 +287,12 @@ test("walks through the demo measurements from start to finish", async ({ page }
   expect(JSON.stringify(settings.document)).toContain('"recreateCustomPlots":false');
 
   await cardButton(page, "Next").click();
+  await expect(cardTitle(page)).toHaveText("Follow the newest line");
+  // The step highlights the live heat map, the first plot in the Viewer.
+  const livePlot = page.locator("[data-plot-id]").first();
+  await livePlot.hover();
+  await livePlot.getByRole("button", { name: "LineCut Tool" }).click();
+  await page.getByRole("button", { name: "Follow the newest line" }).click();
   await expect(cardTitle(page)).toHaveText("Plot your own measurements live");
   await expect(card(page).getByRole("link", { name: "Qimchi-Connect" })).toHaveAttribute(
     "href",
@@ -314,6 +323,25 @@ test("walks through the demo measurements from start to finish", async ({ page }
   const basket = page.locator('[data-tour="basket"]');
   await expect(basket.getByText(/measurement2/).first()).toBeAttached();
   await expect(basket.getByText(/qimchi_logo|qimchi-demo/)).toHaveCount(0);
+});
+
+test("applies the suggested filter on request", async ({ page }) => {
+  await mockDemoApi(page);
+  await mockSettingsApi(page);
+  await page.goto("/");
+
+  await startFromHelp(page);
+  await cardButton(page, "Let's go").click();
+  await addLogoFromExplorer(page);
+  await expect(cardTitle(page)).toHaveText("Your first plot");
+  await cardButton(page, "Next").click();
+  await openPlotTool(page, "filters");
+  await expect(cardTitle(page)).toHaveText("Try a filter");
+
+  await cardButton(page, "Do it for me").click();
+  await expect(cardTitle(page)).toHaveText("Appearance");
+  const tile = page.locator("[data-plot-id]").first();
+  await expect(tile.getByRole("button", { name: "Edit filters" })).toContainText("1");
 });
 
 test("starts from the sidebar rail", async ({ page }) => {
@@ -558,6 +586,9 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await back();
   await expect(page.locator('[data-tour="filters-panel"]')).toHaveCount(0);
   await expect(cardTitle(page)).toHaveText("Filters");
+  // The walkthrough checks every 400 ms; reopening before it has seen the panel
+  // closed would not count as doing the step again.
+  await expect(cardButton(page, "Next")).toBeDisabled();
 
   // Returning to Composer removes the line plot created by that step.
   await openPlotTool(page, "filters");
@@ -574,6 +605,7 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await back();
   await expect(cardTitle(page)).toHaveText("Build a line plot");
   await expect(plots).toHaveCount(1);
+  await expect(cardButton(page, "Next")).toBeDisabled();
   await buildLinePlot(page);
   await expect(cardTitle(page)).toHaveText("One slice at a time");
 
@@ -591,6 +623,9 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await cardButton(page, "Start the measurement").click();
   await expect(plots).toHaveCount(3);
   await next();
+  await expect(cardTitle(page)).toHaveText("Follow the newest line");
+  await cardButton(page, "Do it for me").click();
+  await expect(cardTitle(page)).toHaveText("Plot your own measurements live");
   await next();
   await cardButton(page, "Show me").click();
   await expect(cardTitle(page)).toHaveText("Who's that Poqémon?");
@@ -600,7 +635,7 @@ test("Back undoes what the step did, so it can be done again", async ({ page }) 
   await expect(plots).toHaveCount(3);
 });
 
-test("the colour scale picker previews a scale without applying it", async ({ page }) => {
+test("the color scale picker previews a scale without applying it", async ({ page }) => {
   await mockDemoApi(page);
   await mockSettingsApi(page);
   await page.goto("/");
@@ -613,7 +648,7 @@ test("the colour scale picker previews a scale without applying it", async ({ pa
   await card(page).locator(".driver-popover-close-btn").click();
   await cardButton(page, "Keep everything").click();
 
-  const firstColour = () =>
+  const firstColor = () =>
     page.evaluate(() => {
       const gd = document.querySelector(".js-plotly-plot") as unknown as {
         _fullLayout?: { coloraxis?: { colorscale: [number, string][] } };
@@ -626,23 +661,23 @@ test("the colour scale picker previews a scale without applying it", async ({ pa
 
   await page.locator("[data-plot-id]").hover();
   await page.getByRole("button", { name: "Edit appearance" }).first().click();
-  await expect.poll(firstColour).toBe(VIRIDIS);
+  await expect.poll(firstColor).toBe(VIRIDIS);
 
   // Hover previews Plasma without persisting it.
   await page.getByRole("button", { name: "Heatmap colorscale" }).click();
   await page.getByRole("option", { name: "Plasma", exact: true }).first().hover();
-  await expect.poll(firstColour).toBe(PLASMA);
+  await expect.poll(firstColor).toBe(PLASMA);
   expect(await saved()).not.toContain("plasma");
 
   // Escape cancels the preview.
   await page.keyboard.press("Escape");
-  await expect.poll(firstColour).toBe(VIRIDIS);
+  await expect.poll(firstColor).toBe(VIRIDIS);
 
   // Keyboard navigation previews options; Enter applies the selection.
   await page.getByRole("button", { name: "Heatmap colorscale" }).focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  await expect.poll(firstColour).not.toBe(VIRIDIS);
+  await expect.poll(firstColor).not.toBe(VIRIDIS);
   expect(await saved()).not.toContain("colorscale");
   await page.keyboard.press("Enter");
   await expect.poll(saved).toContain("colorscale");

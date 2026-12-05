@@ -9,6 +9,7 @@ notes folder inside the archive.
 
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -32,10 +33,15 @@ def _isolated_db(tmp_path, monkeypatch):
 
 
 def _dataset(root, name: str = "21-abc.zarr"):
-    """A zarr-shaped dataset directory with one file in it."""
+    """A Qanary-style store, named after its Measurement ID."""
     store = root / name
     store.mkdir(parents=True)
-    (store / "zarr.json").write_text("{}", encoding="utf-8")
+    metadata = {
+        "zarr_format": 3,
+        "node_type": "group",
+        "attributes": {"Measurement ID": Path(name).stem},
+    }
+    (store / "zarr.json").write_text(json.dumps(metadata), encoding="utf-8")
     return store
 
 

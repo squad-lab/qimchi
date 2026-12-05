@@ -57,7 +57,6 @@ rm -rf "$BACKEND_STAGE"
 mkdir -p "$BACKEND_STAGE"
 cp backend/main.py "$BACKEND_STAGE/"
 cp -r backend/api  "$BACKEND_STAGE/"
-[ -f backend/.env ] && cp backend/.env "$BACKEND_STAGE/" || true
 find "$BACKEND_STAGE" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 # Stamp the tag this build was cut from. pyproject.toml carries the BASE
 # version only, so without this a -rc install cannot tell it is a preview and
@@ -111,13 +110,14 @@ fi
 echo "Setting up Python environment (backend/.venv)..."
 PYTHON_EXE="backend/.venv/bin/python"
 # Presence is not enough: uv garbage-collects managed base interpreters on
-# upgrade, leaving a python that exists but cannot run. Verify by running it.
-if [ -f "$PYTHON_EXE" ] && ! "$PYTHON_EXE" -c "import sys" >/dev/null 2>&1; then
-    echo "  backend/.venv interpreter does not run (stale base Python) -- recreating."
+# upgrade, leaving a python that exists but cannot run. Run it and verify that
+# it uses the version shipped with the app.
+if [ -f "$PYTHON_EXE" ] && ! "$PYTHON_EXE" -c "import sys; sys.exit(sys.version_info[:2] != (3, 14))" >/dev/null 2>&1; then
+    echo "  backend/.venv does not run Python 3.14 (older venv or stale base Python) -- recreating."
     rm -rf backend/.venv
 fi
 if [ ! -f "$PYTHON_EXE" ]; then
-    uv venv --python 3.13 backend/.venv
+    uv venv --python 3.14 backend/.venv
 fi
 "$PYTHON_EXE" -c "import sys" >/dev/null
 

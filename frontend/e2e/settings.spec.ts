@@ -5,7 +5,7 @@ import { chooseColorscale } from "./colorscale";
 import { mockLiveHeatmapApi, openLiveHeatmap } from "./liveHeatmap";
 import { mockSettingsApi } from "./settingsMock";
 
-// First colours of the colormaps involved, as Plotly resolves them.
+// First colors of the colormaps involved, as Plotly resolves them.
 const VIRIDIS = "#440154";
 const PLASMA = "#0d0887";
 const INFERNO = "#000004";

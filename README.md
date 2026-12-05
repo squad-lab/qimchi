@@ -1,4 +1,4 @@
-# <img src="./frontend/public/qimchi-logo.png" alt="Qimchi Logo" width="25" style="vertical-align: middle;"/> Qimchi v0.7.2
+# <img src="./frontend/public/qimchi-logo.png" alt="Qimchi Logo" width="25" style="vertical-align: middle;"/> Qimchi v0.7.3
 
 [![Website](https://img.shields.io/badge/website-qimchi.squad--lab.org-8cc63e)](https://qimchi.squad-lab.org)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23537382.svg)](https://doi.org/10.5281/zenodo.23537382)
@@ -12,19 +12,24 @@ This repository contains a unified FastAPI application that serves a React-based
 >
 > 🖥️ **Desktop app:** a self-contained build of Qimchi that runs in its own window, with no separate Git, Python or Node installation required. Installers for Windows (`.exe`), Linux (`.AppImage`) and macOS (`.dmg`) are available on the [Releases page](https://gitlab.com/squad-lab/qimchi/-/releases). The app checks for updates on startup and can install them with one click.
 
-## What's new in 0.7.2
+## What's new in 0.7.3
 
-- **Bundled licenses:** desktop installers and Docker images include third-party license notices.
-- **Citation and archiving:** citation metadata and BibTeX references are included, and stable releases are archived on Zenodo.
+- **Enhanced QCoDeS support:** repeated and noisy sweeps retain useful axes, stepped ramps can be plotted directly, and database and date folders support Explorer marks and downloads.
+- **Grouped datasets:** NetCDF, HDF5 and Zarr DataTrees open as groups with inherited metadata, separate notes and library marks, and group-level downloads.
+- **Composer:** combine multiple X, Y and Z fields, drag fields between axes, and plot independent coordinates as values.
+- **Plot setups:** save plot variables and settings to the library or a file, then apply them to other measurements.
+- **Basket selection:** use checkboxes, Shift+Click or the keyboard. A nonempty Basket always keeps one measurement selected, and Alt+UpArrow or Alt+DownArrow cycles a single dataset through the Explorer.
+- **Plot titles and exports:** titles identify measurements; QCoDeS image filenames include run numbers.
+- **Faster interaction:** plotting no longer waits behind downloads, exports or live-registry checks, and hover labels retain enough precision to distinguish nearby values.
 
-Everything in this release is listed in the [changelog](CHANGELOG.md#v072---2026-10-21).
+Everything in this release is listed in the [changelog](CHANGELOG.md#v073---2026-12-05).
 
 ---
 
 ## Table of Contents
 
-- [ Qimchi v0.7.2](#-qimchi-v072)
-  - [What's new in 0.7.2](#whats-new-in-072)
+- [ Qimchi v0.7.3](#-qimchi-v073)
+  - [What's new in 0.7.3](#whats-new-in-073)
   - [Table of Contents](#table-of-contents)
   - [Installation](#installation)
     - [Windows](#windows)
@@ -108,6 +113,9 @@ First, ensure Docker is installed on your system. You can find installation inst
 > [!important]
 > Docker might require administrative privileges to be installed and run.
 
+> [!warning]
+> Qimchi has no login. Anyone who can reach it can browse and download every file the server can read, including files outside your data folder. Run it on your own computer, or on a network you trust. To make it reachable from elsewhere, put a reverse proxy with auth in front of it, as in the [Advanced Setup](#advanced-setup-with-https).
+
 #### Basic Setup
 
 To get started quickly without domain configuration, use the following `compose.yaml` file:
@@ -123,8 +131,9 @@ services:
     container_name: qimchi
     restart: unless-stopped
     ports:
-      # The container serves on 8001; the left-hand side is the port you visit.
-      - 80:8001
+      # The container serves on 8001; 80 is the port you visit. 127.0.0.1
+      # keeps Qimchi reachable from this computer only.
+      - 127.0.0.1:80:8001
     volumes:
       - ./qimchi/data:/root/.qimchi/
       - /your/data/:/data/
@@ -138,7 +147,7 @@ services:
 
 Environment variables can be provided via a `.env` file. Please see [Environment Variables](#environment-variables) for details.
 
-This setup exposes Qimchi on `localhost:80`.
+This setup makes Qimchi available at `localhost:80`, on this computer only. To reach it from other computers on a trusted network, change the port line to `80:8001` and add the server's name to `QIMCHI_ALLOWED_HOSTS` (for example `- QIMCHI_ALLOWED_HOSTS=labserver`). Qimchi refuses requests addressed to any other name.
 
 **Start the service:**
 ```bash
@@ -153,7 +162,7 @@ docker compose up -d
 
 #### Advanced Setup (with HTTPS)
 
-For production deployments with HTTPS and domain support (e.g., via Cloudflare), use the following `compose.yaml` configuration:
+For deployments with HTTPS and domain support (e.g., via Cloudflare), use the following `compose.yaml` configuration. Its nginx sets password auth before passing anything to Qimchi.
 
 ```yaml
 networks:
@@ -208,11 +217,13 @@ services:
       - /your/data/:/data/
     networks:
       - squad
+    environment:
+      - QIMCHI_ALLOWED_HOSTS=plot.domain.org
 ```
 
 For the `.env` file, please refer to the [Environment Variables](#environment-variables) section. Additionally, you need to set the `CLOUDFLARE_API_TOKEN` variable for Certbot to manage TLS certificates.
 
-Example NGINX configuration (`./nginx/conf.d/default.conf`):
+Example nginx configuration (`./nginx/conf.d/default.conf`):
 
 ```nginx
 server {
@@ -232,6 +243,10 @@ server {
     ssl_certificate /etc/letsencrypt/live/domain.org/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/domain.org/privkey.pem;
 
+    # NOTE: Qimchi has no login
+    auth_basic "Qimchi";
+    auth_basic_user_file /etc/nginx/conf.d/qimchi.htpasswd;
+
     location / {
         proxy_pass http://qimchi:8001;
         proxy_set_header Host $host;
@@ -245,7 +260,16 @@ server {
 }
 ```
 
-This setup uses Certbot with Cloudflare for automatic TLS certificate renewal. Be sure to replace `domain.org` and `plot.domain.org` with your actual domain names.
+This setup uses Certbot with Cloudflare for automatic TLS certificate renewal. Be sure to replace `domain.org` and `plot.domain.org` with your actual domain names, here and in `QIMCHI_ALLOWED_HOSTS`.
+
+Create the password file before starting nginx, with one line per user:
+
+```bash
+printf 'alice:%s\n' "$(openssl passwd -apr1)" >> ./nginx/conf.d/qimchi.htpasswd
+```
+
+> [!important]
+> Everyone with a password can read every file the Qimchi container can read. Mount only the data you want the users to see.
 
 > [!note]
 > The `CLOUDFLARE_API_TOKEN` environment variable is used to authenticate with Cloudflare's DNS API for domain verification.
@@ -290,7 +314,7 @@ For manual installation with full control over the setup process, follow these s
 3. **Set up Python virtual environment:**
    ```powershell
    cd ..
-   uv venv --python 3.13 --seed --clear
+   uv venv --python 3.14 --seed --clear
    .\.venv\Scripts\activate
    ```
 
@@ -379,7 +403,7 @@ For manual installation with full control over the setup process, follow these s
 3. **Set up Python virtual environment:**
    ```bash
    cd ..
-   uv venv --python 3.13 --seed --clear
+   uv venv --python 3.14 --seed --clear
    source .venv/bin/activate
    ```
 
@@ -410,7 +434,9 @@ For manual installation with full control over the setup process, follow these s
    cd ../backend
    export PYTHONPATH="$PWD"
    export SERVE_STATIC_FILES="true"
-   # Use --host 0.0.0.0 instead to reach it from another machine on the network.
+   # Qimchi has no login: anyone who can reach it can read your files. To use it
+   # from another computer on a trusted network, use --host 0.0.0.0 and add this
+   # computer's name to QIMCHI_ALLOWED_HOSTS.
    uvicorn main:app --host 127.0.0.1 --port 8001 --workers 1 --log-level info --ws-max-size 200000000 --ws-ping-interval 20 --ws-ping-timeout 20
    ```
 
@@ -438,6 +464,7 @@ Set these in `backend/.env` or via Docker environment:
 - `QIMCHI_LIVE_MAINTENANCE_INTERVAL`: Seconds between checks on the live-measurement list (default: 30)
 - `QIMCHI_LIVE_POLL_WINDOW`: Seconds that one fetch of a live measurement is shared by all the plots showing it (default: 0.5)
 - `QIMCHI_NOTES_MD_EXPORT`: Also mirror notes to `.md` files next to the measurements (default: on)
+- `QIMCHI_ALLOWED_HOSTS`: Host names, besides `localhost`, `127.0.0.1` and `::1`, separated by commas. `*.domain.org` matches every subdomain and `*` turns the check off. Qimchi refuses requests addressed to any other name, so that a website cannot reach a Qimchi running on your computer by pointing its own domain at it.
 
 > [!note]
 > Qimchi runs as a single uvicorn worker.
@@ -467,7 +494,7 @@ SERVE_STATIC_FILES=true
 ## Supported Dataset Types
 Qimchi's backend supports loading datasets in any format that can be converted to an `xarray` DataArray or Dataset. This includes:
 - Zarr (v2 and v3)
-- QCoDeS databases (via `load_by_id()`)
+- QCoDeS databases, read with the bundled QCoDeS 0.59, up to schema v9
 - Quantify databases
 - NetCDF
 - HDF5
@@ -475,14 +502,15 @@ Qimchi's backend supports loading datasets in any format that can be converted t
 - MATLAB `.mat` files
 - `xarray` DataTrees (hierarchical datasets)
 - SQLite-backed containers with `xarray`-compatible structure
-- Custom formats convertible to `xarray` via user-defined loaders (see [Custom Dataset Support](https://qimchi.squad-lab.org/docs/custom-datasets/))
+
+For guidance on axes, units, plot titles, and metadata in custom datasets, see [Writing Qimchi-friendly datasets](https://qimchi.squad-lab.org/docs/custom-datasets/).
 
 Complex-valued variables, from any of these, are split into their amplitude, phase (in radians), real and imaginary parts, so each can be plotted and filtered like any other variable.
 
 ## Measurements
 Measurement examples referencing `qanary` can be found in its own repository. Refer to [its repository](https://gitlab.com/squad-lab/qanary) for more details. If you need `qanary`, the project must be installed manually; it is no longer installed automatically by the Qimchi installer.
 
-To plot measurements from your own code while they run, use [Qimchi-Connect](https://gitlab.com/squad-lab/qimchi-connect). It works with any measurement code and has ready-made support for QCoDeS and Quantify.
+To plot measurements from your own code while they run, use [Qimchi-Connect](https://gitlab.com/squad-lab/qimchi-connect). It works with any measurement code and has ready-made support for QCoDeS and Quantify. See [Plotting live measurements](https://qimchi.squad-lab.org/docs/live-measurements/) for usage instructions.
 
 ## Contributing
 
@@ -497,7 +525,7 @@ Please cite Qimchi when using it in your work:
   author       = {Shivottam, Jyotirmaya and Anupam, Spandan and Mourik, Vincent},
   title        = {Qimchi: Live plotting for quantum measurements},
   year         = {2026},
-  note         = {Version 0.7.2, software},
+  note         = {Version 0.7.3, software},
   publisher    = {Zenodo},
   doi          = {10.5281/zenodo.23537382},
   url          = {https://doi.org/10.5281/zenodo.23537382}

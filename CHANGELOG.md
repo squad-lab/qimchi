@@ -1,5 +1,82 @@
 ## Qimchi Changelog
 
+### v0.7.3 - 2026-12-05
+
+- [Feature] Plot titles identify QCoDeS runs by number and name, Quantify datasets by name and TUID, and files by name and folder. Source details appear below the title, LineCuts name their axes, and long names are shortened in the middle.
+- [Feature] Exported QCoDeS images include the run number in their filenames, including images sent to Notes.
+- [Feature] QCoDeS metadata includes a run summary with the experiment, sample, name, and record count.
+- [Feature] Plot setups save variables, filters, sliders, appearance, and width to the library or a file for reuse with other measurements. Library setups can be renamed or deleted, and compatible setups restore Composer axes.
+- [Feature] Basket cards have selection checkboxes and support Shift+Click ranges and keyboard selection with the arrow keys, Home, End, Space, and Ctrl/Cmd+A.
+- [Feature] When the Basket contains one dataset, Alt+UpArrow and Alt+DownArrow move to the previous or next Explorer dataset.
+- [Feature] The Composer supports multiple X fields and allows fields to be dragged between axes. Requests from the Composer or a plot setup that would create more than 30 plots require confirmation.
+- [Feature] Independent coordinates can be plotted as LinePlot Y or HeatMap Z values when they span the chosen axes. Dimensions without coordinates can be plotted by position.
+- [Feature] Elicit measurements retain names containing spaces or dollar signs and decode stored attributes, including units from Elicit analysis functions. Metadata includes the measurement name, date, duration, pinnable gate voltages, notebook code, instruments, and pulse program. Point times are shown as seconds since the first point, and downloaded groups retain Elicit-compatible names and attributes.
+- [Feature] A slider can show the mean or sample standard deviation across its dimension instead of selecting one value. This can, for example, average repeated QCoDeS sweeps. The axis title describes the reduction, such as "Current, mean over repetition".
+- [Feature] Normalize can divide by the largest magnitude or calculate z-scores by subtracting the mean and dividing by the standard deviation. Either method can operate on a whole heat map or on each row or column. Normalized axes show "normalized" or "z-score" instead of the original unit.
+- [Feature] HeatMaps include a color histogram beside the plot, opened with Z or the button above LineCut. Drag its handles or enter values to set the color range, clip the outermost 1% of points, and lock the range while data changes. The histogram controls the deprecated Color Range setting in Appearance.
+- [Feature] FFT shows the amplitude at each frequency in a LinePlot or along either HeatMap axis. LineCut is unavailable on FFT results because their axes no longer represent the measurement coordinates.
+- [Feature] Butterworth filters smooth data or isolate fast changes without shifting features.
+- [Feature] Sobel Edges highlights transitions in HeatMaps.
+- [Feature] Find Lines uses the Radon transform to detect straight lines, draw them on a HeatMap, and report their slopes. LineCut is unavailable on these results because their axes no longer represent the measurement coordinates.
+- [Feature] Line Direction uses the structure tensor to show local line orientation and report the dominant slope.
+- [Feature] The Viewer has one shared Appearance panel and one shared Filters panel. Each follows the selected plot, whether it is selected by clicking, with a number key, or from the panel's plot list. If that plot closes, the panel moves to the first remaining plot.
+- [Feature] Pressing F or A again closes the selected plot's Filters or Appearance panel.
+- [Feature] Settings has a Filters section for choosing which filters appear and in what order, separately for HeatMaps and LinePlots. The Filters panel links to this section and reports how many filters are hidden. A hidden filter remains available on any plot already using it.
+- [Feature] Data sliders show their values with SI prefixes and units, as the plot axes do, for example "−54 µV" instead of "-0.000054".
+- [Feature] Adding measurements to the Basket selects the one added last.
+- [Feature] Explorer times use UTC by default and can use local time through Settings. Hovering over a time shows both.
+- [Feature] Axis ticks can use Fewer, Normal, or More round-numbered values. An individual plot can instead use a fixed interval from a chosen starting value, such as every 0.05 V. This replaces the "Number of Ticks" field, which could not produce every requested count.
+- [Feature] After an update, a What's New button in the sidebar summarizes the release. Returning users see a brief prompt once, while first-time users continue with the walkthrough.
+- [Feature] The walkthrough can apply its suggested filter and start a live LineCut following the newest line on request. It also explains the new plot controls and keyboard shortcuts.
+- [Feature] Hearts, tags, and notes stay with a measurement when its file is renamed, moved, or rewritten in place, including files without a Measurement ID. They also carry over when a live measurement switches to its saved file. Qimchi identifies files by their contents rather than their paths, and the Explorer shows each measurement's marks wherever it finds the file.
+- [Feature] Quantify runs are identified by their TUID, so hearts, tags, and notes stay attached to them. Existing marks move to the TUID.
+- [Feature] Each plot shows the measurement start time below its bottom-left corner. Settings > Plots controls the date format used by plots and Basket details, and can hide the date or seconds. Settings > Explorer can also show seconds in Explorer timestamps.
+- [Feature] Tags can have colors selected from the tag menu. A measurement with one tag uses that tag's color for its icon; measurements with several tags use a gray multi-tag icon. The wide Explorer also lists tags beside each measurement name. The Explorer's tag filter shows each tag in its color.
+- [Fix] Pressing Escape in Settings or Help closes only that window, not the plot's Filters and Appearance panels behind it.
+- [Fix] Qimchi no longer starts several hidden Chrome processes for image export during launch. It prepares one export worker after 30 seconds and starts others only when needed, reducing startup CPU and memory use.
+- [Fix] Qimchi instances started at the same time now bind to different server ports. Previously, a port race could connect the second instance to the first instance's server.
+- [Fix] Live Qanary measurements remain visible while Qanary rewrites its in-memory store. Qimchi retries reads that return an empty snapshot and keeps showing the last complete data until the next refresh.
+- [Fix] Exporting a plot theme from Appearance or filters from Filters now saves the file in the desktop app.
+- [Fix] QCoDeS runs and date groups can again be downloaded from the Explorer, Basket, and Viewer. Each run becomes a NetCDF file containing the same axes, metadata, and library marks.
+- [Fix] Downloaded databases include their most recent changes. Previously, a QCoDeS database downloaded during or shortly after a measurement could be missing its latest runs.
+- [Fix] QCoDeS runs from different databases open correctly at the same time. Previously, plotting or downloading runs from two databases at once could show a run from the wrong database or fail.
+- [Fix] Tooltips wrap long names without spaces.
+- [Fix] The Basket preserves its selection when items are added or removed and after a reload. The selected card's outline remains visible while scrolling horizontally.
+- [Fix] QCoDeS runs retain setpoint axes when values repeat. Repeated sweeps gain a `repetition` axis, and noisy 2D raster readbacks are gridded by row.
+- [Fix] Evenly stepped QCoDeS ramps recorded against time can serve as axes. Singleton axes no longer create one-row heat maps, and constant parameters sort last.
+- [Fix] Default heat maps skip axis pairs that share one sweep dimension.
+- [Fix] QCoDeS databases and date folders can be marked as favorites, moved to the trash, or tagged in the Explorer; their runs follow those folder marks.
+- [Fix] Grid and tick colors set in Appearance now take effect; default colors continue to follow the light or dark theme. Minor ticks have their own visibility control and are configured as divisions of each major interval.
+- [Fix] Axes in units that cannot take an SI prefix, such as V²/Hz, show the power of ten in the axis title, for example "intensity (10⁻⁹ V²/Hz)", instead of displaying every tick as 0. Units written with Hz remain in Hz rather than being rewritten in seconds. Hover labels place these units beside the quantity name so a prefix cannot be mistaken for part of the unit.
+- [Fix] Switching an axis to a logarithmic scale is instant again. It could freeze the page and exhaust its memory, especially when the axis contained very small values. Logarithmic axes now show ticks as powers of ten.
+- [Fix] Resetting a plot from its side buttons while its Filters panel is open now clears the panel too. Previously, the next filter applied there brought back the filters from before the reset.
+- [Fix] The Explorer shows and sorts by each QCoDeS run's start time. Previously, every run in a database showed the database file's modification time.
+- [Fix] Notifications expire on time while new ones arrive.
+- [Fix] NetCDF, HDF5, and Zarr files containing xarray DataTrees, including Elicit files, open as groups in the Explorer instead of as empty measurements. Files with several groups use a tree icon and open like folders; files with one group are listed as that measurement. Groups inherit file metadata, include the group and file in plot titles, and no longer create one-row heat maps from single-value axes.
+- [Fix] DataTree groups can be marked as favorites, moved to the trash, tagged, and noted separately or through their file, like QCoDeS runs. A group downloads as a NetCDF file with its notes and library record; downloading the container still returns the whole file.
+- [Fix] After a live measurement ends, Qimchi can open it from its group in a NetCDF, HDF5, or Zarr file. This includes Elicit measurements, which previously failed to load after ending.
+- [Fix] The pinned-parameters window keeps showing values from the measurement where they were pinned instead of switching to the newest Basket item.
+- [Fix] Hover labels use enough digits to distinguish neighboring values in narrow sweeps. Unitless values also receive SI prefixes when needed, so a stored value such as 200 pA no longer displays as 0.
+- [Fix] Derivative axis titles show names containing carets, tildes or dollar signs, such as Elicit's coordinate names, instead of a typesetting error.
+- [Fix] Derivatives are skipped when every point on the selected axis has the same value. A notice explains why instead of leaving the plot empty.
+- [Fix] Each measurement has its own note. Previously, same-named files shared a note, live-measurement notes could disappear after saving, and QCoDeS notes were lost when the database moved. Existing notes are copied to their measurements.
+- [Fix] A QCoDeS database keeps its hearts, trash state, and tags when its file is renamed or moved.
+- [Fix] Moving a folder to the trash also unhearts measurements that were moved into it after being hearted.
+- [Fix] Basket details show dates in the selected measurement-date format.
+- [Fix] The tag menu is no longer cut off at the right edge of the window.
+- [Fix] Squared units keep their prefixes: 0.0021 m² displays as 2100 mm² instead of 2.1 m², and units written as mm² or kV² remain unchanged. Rates such as V/s are no longer rewritten as Hz·V.
+- [Fix] Long plot titles wrap to a second line on narrow plots and are shortened in the middle only when two lines do not fit. Color-bar titles align with the bar and wrap within the right margin without splitting their units. Exports use the same title layout.
+- [Fix] Qimchi accepts requests only when addressed to localhost, 127.0.0.1, ::1, or a host listed in `QIMCHI_ALLOWED_HOSTS`. This prevents a malicious website from reaching a Qimchi running on your computer by pointing its own domain at it. The Docker setup is now reachable only from the computer it runs on unless you publish it, and the README explains how to set up auth on a shared server.
+- [Misc] Initial Explorer scans are faster for folders containing many Zarr stores.
+- [Misc] Measurement loading and plotting no longer wait for downloads, image exports, Send to Notes, or live-registry checks. Downloads also avoid recompressing data that is already compressed.
+- [Misc] QCoDeS databases are read with the bundled QCoDeS 0.59, which opens databases up to schema version 9 and upgrades older ones in place.
+- [Misc] Live measurements use Qimchi-Connect 0.4. Each refresh fetches only new rows and the row currently in progress instead of the entire measurement.
+- [Misc] The HeatMap color histogram uses full-width bars and compact icon controls, leaving more room for the plot.
+- [Misc] The app log records CPU use for each part of Qimchi and long tasks in the browser. It samples more often during the first minutes after launch to help diagnose slowdowns.
+- [Misc] The desktop apps and the Docker image run on Python 3.14. Running from source still works with Python 3.13.
+- [Misc] Citation metadata includes the Zenodo DOI and Dr. Vincent Mourik as an author.
+- [Misc] The dataset-writing guide now applies to any measurement code and lists the units Qimchi recognizes. A new guide explains how to plot live measurements with Qimchi-Connect.
+
 ### v0.7.2 - 2026-10-21
 
 - [Misc] Bundle third-party license notices with desktop installers and Docker images.
@@ -46,7 +123,7 @@
 - [Feature] Complex variables, including HDF5 `r`/`i` pairs, are available as amplitude, phase in radians, real, and imaginary values. Library metadata is preserved for these measurements.
 - [Feature] Text-labelled and coordinate-free dimensions have indexed sliders, allowing datasets such as fit results with a `param` axis to be plotted as heat maps.
 - [Feature] Added a first-run walkthrough covering measurements, filters, appearance, line plots, and live data. It uses two bundled demos, can be reopened from Help, and offers to remove the demos and restore the previous Explorer location on exit.
-- [Feature] The heat-map colour-scale picker shows swatches and previews the highlighted scale. Selection applies the scale; Escape cancels the preview.
+- [Feature] The heat-map color-scale picker shows swatches and previews the highlighted scale. Selection applies the scale; Escape cancels the preview.
 - [Feature] The default live refresh interval is 300 ms, down from 750 ms. Settings > Live supports intervals from 100 ms to 1 s in 50 ms steps; short intervals may affect measurement stability.
 - [Feature] Added plotting support for MATLAB `.mat` files, including v7.3 files. Ordered 1-D arrays are used as axes; scalars, text, and struct fields are shown as metadata.
 - [Feature] Added bulk export for all Viewer plots. The output contains one archive per plot, preserves the current plot state and export settings, and records individual export failures without aborting the batch.
@@ -69,9 +146,9 @@
 - [Feature] Folders can be hearted, trashed, and tagged. Folder marks apply recursively to descendants; folder identity remains path-based.
 - [Feature] PNG exports embed library state and measurement IDs. Export archives include the same data in `metadata.json`.
 - [Feature] Running measurements can be hidden from Live Measurements without stopping or completing them. Hidden runs persist across restarts and are removed from the hidden list when they finish.
-- [Feature] Axis and colour-bar labels include dataset units and mathematical typesetting. Filters update units, and displayed values use an appropriate engineering prefix.
+- [Feature] Axis and color-bar labels include dataset units and mathematical typesetting. Filters update units, and displayed values use an appropriate engineering prefix.
 - [Feature] Added a Scale filter for Y and Z data with multiplication, inversion, conductance/resistance quantum units, inferred units, and label overrides.
-- [Feature] Axis and colour-bar labels can be edited in place and remain unchanged when the plot rescales.
+- [Feature] Axis and color-bar labels can be edited in place and remain unchanged when the plot rescales.
 - [Feature] Plots use Fira Sans. Exported images embed the application and mathematics fonts.
 - [Feature] Replaced the sidebar with an accordion rail for Explorer, Metadata, Notes, and Live Measurements. `Alt+1` through `Alt+4` open the panes directly.
 - [Feature] `Shift+F` opens a full-window Explorer with measurement modification dates; `Esc` closes it.
@@ -100,8 +177,8 @@
 - [Feature] Settings can be exported to and imported from JSON. Import replaces all settings and restores defaults for missing or invalid values.
 - [Feature] Settings can define default colormap, axes, grid, ticks, lines, and markers. Changes update open plots unless locally overridden; Reset returns to these defaults.
 - [Feature] Theme, zoom, plot width, square-plot, and Explorer sort controls update the same persistent settings.
-- [Feature] Added a persistent Reverse option for heat-map colour scales, including exports.
-- [Feature] Appearance shows colour-range values with data units and SI prefixes.
+- [Feature] Added a persistent Reverse option for heat-map color scales, including exports.
+- [Feature] Appearance shows color-range values with data units and SI prefixes.
 - [Feature] LineCut previews update with live data and immediately when switching between X and Y. Unmeasured points no longer offset the slice.
 - [Feature] The Basket is limited to 50 measurements and shows a warning and status icon when full.
 - [Feature] The footer shows the full build version, including release-candidate tags, links to the changelog, and indicates backend connectivity. Docker and desktop packages pass the release tag to the frontend.
@@ -137,7 +214,7 @@
 - [Fix] Rotated heat-map labels no longer produce LaTeX brace errors and include units when both axes share them.
 - [Fix] Filters, tags, and measurement details wrap in exported images without splitting filter names.
 - [Fix] Instrument snapshot values containing Python `Infinity`, `-Infinity`, or `NaN` constants are parsed as numbers instead of strings.
-- [Fix] Theme changes no longer show mixed light and dark colours during the transition. Plot status, background-correction, and LineCut overlays now have dark-theme backgrounds.
+- [Fix] Theme changes no longer show mixed light and dark colors during the transition. Plot status, background-correction, and LineCut overlays now have dark-theme backgrounds.
 - [Fix] Concurrent requests no longer cause a database error during legacy-note import.
 - [Fix] The SQUAD Lab logo loads at the correct size in dark mode.
 - [Fix] Updates no longer leave a stale or blank frontend.
@@ -146,13 +223,13 @@
 - [Fix] Live qanary plots no longer alternate between live and disk data when a measurement finishes during refresh. Release tests use the published qanary package.
 - [Fix] The Docker image includes migrations and dataset readers; nginx forwards the library and plot-transform APIs.
 - [Fix] Image-export workers and their browser start in the background with the app, removing the delay from the first export.
-- [Fix] Plot titles use a visible colour in dark mode.
+- [Fix] Plot titles use a visible color in dark mode.
 - [Fix] Live/Completed badges keep their intended size in square plot layouts.
 - [Fix] Full Basket slots no longer show a light fade in dark mode.
 - [Fix] Finished measurements are read from disk and no longer polled or confused with later runs that reuse the same port.
-- [Fix] Colour-bar margins and font size adapt to long labels on screen and in exports.
+- [Fix] Color-bar margins and font size adapt to long labels on screen and in exports.
 - [Fix] Hover labels show plain axis text instead of raw LaTeX.
-- [Fix] Live colour bars no longer shift the plot as values grow, and Plotly's title placeholder is hidden.
+- [Fix] Live color bars no longer shift the plot as values grow, and Plotly's title placeholder is hidden.
 - [Fix] Explorer refreshes preserve the tree and current position instead of replacing the pane with a spinner.
 - [Fix] Explorer refreshes restore expanded folders, and Expand/Collapse All follows the current folder after navigation.
 - [Fix] Full-window Explorer covers Plotly toolbars.
@@ -165,8 +242,8 @@
 - [Fix] The Metadata pane shows only qanary's four metadata sections; other attributes remain in the Basket.
 - [Fix] LineCut filters preserve the selected slice, including for PolyFit.
 - [Fix] Major and minor grid settings are now rendered on plots.
-- [Fix] Heat maps no longer inherit colour ranges from previously opened plots; live ranges continue to update.
-- [Fix] Live colour bars retain their SI prefix while data points are unmeasured.
+- [Fix] Heat maps no longer inherit color ranges from previously opened plots; live ranges continue to update.
+- [Fix] Live color bars retain their SI prefix while data points are unmeasured.
 - [Fix] Swapping axes during LineCut no longer collapses the heat map.
 - [Fix] Zoom and pan persist through filter results, live refreshes, and background-correction updates.
 - [Fix] Live-plot reset and filter changes no longer restore stale state or blank the plot while loading.
@@ -176,14 +253,14 @@
 - [Fix] Tooltips near the right edge no longer wrap after every word.
 - [Fix] Closing a plot releases its data and browser resources.
 - [Fix] Live refreshes release previous figures instead of accumulating memory.
-- [Fix] Axes and colour bars show at least two labelled values.
+- [Fix] Axes and color bars show at least two labelled values.
 - [Fix] Closing the desktop window terminates the app on Windows and macOS.
 - [Fix] Windows updates now open the standard installer after Qimchi closes.
 - [Fix] macOS updates now replace and reopen Qimchi, with manual installation as a fallback.
 - [Fix] macOS disk images now include an Applications shortcut.
 - [Fix] Image export now starts Chrome correctly in macOS and Linux desktop builds.
 - [Fix] Complex phases are unwrapped across measured points.
-- [Fix] LineCut preview titles and hover labels now use the heat map's labels, units, and colours.
+- [Fix] LineCut preview titles and hover labels now use the heat map's labels, units, and colors.
 - [Fix] Heat-map hover labels now reflect filters that change the plotted quantity.
 - [Fix] Heat-map hover labels stay above the LineCut guide.
 - [Fix] Composer heat maps now place the selected X and Y fields on the correct axes.
@@ -206,7 +283,7 @@
 - [Misc] Hovering the filter button shows the plot's applied filters in order.
 - [Misc] Trashed measurements are greyed out and only allow Restore; they cannot be opened or plotted.
 - [Misc] Live refreshes transfer only rows added since the previous refresh when producers use qimchi-connect 0.3.0 or newer.
-- [Misc] Dark-mode component colours use shared theme tokens. Dataset types retain the same icon colour in both themes.
+- [Misc] Dark-mode component colors use shared theme tokens. Dataset types retain the same icon color in both themes.
 - [Misc] Updated QCoDeS support to 0.59.
 - [Misc] Release-candidate installations receive later previews and the corresponding stable release. Stable installations do not receive previews.
 - [Misc] Added desktop installation instructions for Windows, Linux, and macOS, including unsigned-app prompts. Removed the obsolete Windows clone-and-build scripts.

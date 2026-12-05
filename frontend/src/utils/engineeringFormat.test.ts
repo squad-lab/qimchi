@@ -45,6 +45,16 @@ describe("engineeringFormatter", () => {
 });
 
 describe("niceTicks", () => {
+  it("picks the round step whose tick count is nearest the request", () => {
+    expect(niceTicks(0, 10, 5).ticks).toEqual([0, 2.5, 5, 7.5, 10]);
+    expect(niceTicks(0, 10, 3).ticks).toEqual([0, 5, 10]);
+    expect(niceTicks(0, 10, 9).ticks).toHaveLength(11);
+  });
+
+  it("does not settle for one tick when a range has room for two", () => {
+    expect(niceTicks(0.1, 0.2, 2).ticks.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("keeps the usual round steps", () => {
     expect(niceTicks(-2, 1, 5)).toEqual({ ticks: [-2, -1, 0, 1], step: 1 });
   });

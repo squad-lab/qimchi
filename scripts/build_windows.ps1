@@ -86,13 +86,12 @@ Copy-Item packaging/qimchi_launcher.py packaging/build/qimchi_launcher.py -Force
 
 Write-Host "Staging backend source (excluding venv/caches/logs)..."
 # IMPORTANT: do NOT --add-data the whole backend/ folder.
-# Stage only the runtime source: main.py + the api package (+ .env if present).
+# Stage only the runtime source: main.py and the api package.
 $backendStage = Join-Path (Get-Location) "packaging\build\backend_src"
 Remove-Item -Recurse -Force $backendStage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $backendStage | Out-Null
 Copy-Item backend/main.py $backendStage/
 Copy-Item -Recurse backend/api $backendStage/api
-if (Test-Path backend/.env) { Copy-Item backend/.env $backendStage/ }
 Get-ChildItem -Path $backendStage -Recurse -Force -Directory -Filter "__pycache__" |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -157,19 +156,19 @@ $pythonExe = Join-Path $buildVenv "Scripts\python.exe"
 
 # Test-Path is not enough: uv-managed base interpreters get garbage-collected on
 # upgrade, which leaves python.exe on disk pointing at a home that no longer
-# exists. It looks fine and fails on first use. Actually run it.
+# exists. Run it and verify the version the app will ship.
 $venvOk = $false
 if (Test-Path $pythonExe) {
-    & $pythonExe -c "import sys" 2>&1 | Out-Null
+    & $pythonExe -c "import sys; sys.exit(sys.version_info[:2] != (3, 14))" 2>&1 | Out-Null
     $venvOk = ($LASTEXITCODE -eq 0)
     if (!$venvOk) {
-        Write-Warning "  backend/.venv exists but its interpreter does not run"
-        Write-Warning "  (its uv-managed base Python was probably removed) -- recreating."
+        Write-Warning "  backend/.venv does not run Python 3.14 (an older venv, or its"
+        Write-Warning "  uv-managed base Python was removed) -- recreating."
         Remove-Item -Recurse -Force $buildVenv -ErrorAction SilentlyContinue
     }
 }
 if (!$venvOk) {
-    uv venv --python 3.13 $buildVenv
+    uv venv --python 3.14 $buildVenv
     Assert-LastExit "uv venv"
     & $pythonExe -c "import sys" 2>&1 | Out-Null
     Assert-LastExit "newly created venv interpreter"

@@ -24,9 +24,53 @@ const errorText = (reason: unknown): { message: string; stack?: string } =>
     ? { message: `${reason.name}: ${reason.message}`, stack: reason.stack }
     : { message: String(reason) };
 
+/** Totals of the page's long tasks (over 50 ms) since the last heartbeat. */
+export interface LongTaskTotals {
+  long_tasks: number;
+  long_task_ms: number;
+  longest_task_ms: number;
+}
+
+export function createLongTaskCounter() {
+  let totals: LongTaskTotals = { long_tasks: 0, long_task_ms: 0, longest_task_ms: 0 };
+  return {
+    add(durations: Iterable<number>) {
+      for (const duration of durations) {
+        totals.long_tasks += 1;
+        totals.long_task_ms += duration;
+        totals.longest_task_ms = Math.max(totals.longest_task_ms, duration);
+      }
+    },
+    take(): LongTaskTotals {
+      const taken = totals;
+      totals = { long_tasks: 0, long_task_ms: 0, longest_task_ms: 0 };
+      return taken;
+    },
+  };
+}
+
+/** Count long tasks when Chromium or WebView2 exposes them. */
+function watchLongTasks(): ReturnType<typeof createLongTaskCounter> | null {
+  if (
+    typeof PerformanceObserver === "undefined" ||
+    !PerformanceObserver.supportedEntryTypes?.includes("longtask")
+  ) {
+    return null;
+  }
+  const counter = createLongTaskCounter();
+  try {
+    new PerformanceObserver((list) =>
+      counter.add(list.getEntries().map((entry) => entry.duration)),
+    ).observe({ type: "longtask", buffered: true });
+  } catch {
+    return null;
+  }
+  return counter;
+}
+
 /**
- * Send uncaught page errors to the app log, plus the JS heap size once a
- * minute where the WebView reports it (Chromium/WebView2 only).
+ * Send uncaught page errors to the app log. Once a minute, also report the JS
+ * heap and time spent in long tasks when Chromium or WebView2 exposes them.
  */
 export function installClientLog(): void {
   if (installed || typeof window === "undefined") return;
@@ -43,15 +87,20 @@ export function installClientLog(): void {
   });
 
   const readMemory = () => (performance as Performance & { memory?: ChromeMemory }).memory;
-  if (readMemory()) {
-    window.setInterval(() => {
-      const memory = readMemory();
-      if (!memory) return;
-      void sendClientLog({
-        level: "info",
-        heap_used: memory.usedJSHeapSize,
-        heap_total: memory.totalJSHeapSize,
-      });
-    }, HEARTBEAT_MS);
-  }
+  const longTasks = watchLongTasks();
+  if (!readMemory() && !longTasks) return;
+
+  let since = 0;
+  window.setInterval(() => {
+    const memory = readMemory();
+    const now = performance.now();
+    const busy = longTasks?.take();
+    void sendClientLog({
+      level: "info",
+      heap_used: memory?.usedJSHeapSize,
+      heap_total: memory?.totalJSHeapSize,
+      ...(busy && busy.long_tasks > 0 ? { ...busy, period_ms: now - since } : {}),
+    });
+    since = now;
+  }, HEARTBEAT_MS);
 }

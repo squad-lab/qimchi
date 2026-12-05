@@ -6,6 +6,7 @@ export const FACTORY_APPEARANCE_SETTINGS: PlotAppearanceSettings = {
   hmap: {
     colorscale: "viridis",
     rangecolor: null,
+    rangevalues: null,
   },
   line: {
     mode: "lines+markers",
@@ -34,9 +35,12 @@ export const FACTORY_APPEARANCE_SETTINGS: PlotAppearanceSettings = {
       tickwidth: 2,
       ticklen: 6,
       tickangle: 0,
+      dtick: null,
+      tick0: null,
     },
     min: {
       showgrid: false,
+      showticks: false,
       nticks: 5,
       gridcolor: "lightgray",
       griddash: "solid",
@@ -58,9 +62,12 @@ export const FACTORY_APPEARANCE_SETTINGS: PlotAppearanceSettings = {
       tickwidth: 2,
       ticklen: 6,
       tickangle: 0,
+      dtick: null,
+      tick0: null,
     },
     min: {
       showgrid: false,
+      showticks: false,
       nticks: 5,
       gridcolor: "lightgray",
       griddash: "solid",
@@ -94,8 +101,10 @@ export const mergeAppearanceDefaults = (
       return out;
     }
     if (value === undefined) return def;
-    // A nullable leaf (the heatmap colour range) accepts null or a value.
-    if (def === null) return value === null || Array.isArray(value) ? value : def;
+    // A nullable leaf (the heatmap color range, a fixed tick step) accepts null or a value.
+    if (def === null) {
+      return value === null || Array.isArray(value) || typeof value === "number" ? value : def;
+    }
     if (Array.isArray(def)) return Array.isArray(value) ? value : def;
     return typeof value === typeof def ? value : def;
   };

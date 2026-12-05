@@ -28,6 +28,7 @@ import { ZOOM_STEPS } from "../settings/userSettings";
 import { useToast } from "../hooks/useToast";
 import { useWalkthroughStore } from "../walkthrough/walkthroughStore";
 import { useUpdateStore } from "../stores/updateStore";
+import WhatsNewButton from "../whatsNew/WhatsNewButton";
 
 interface SidebarRailProps {
   onOpenHelp?: () => void; // For opening the Help modal
@@ -150,12 +151,14 @@ const SidebarRail = ({ onOpenHelp, onOpenSettings, onOpenBugReport }: SidebarRai
       <Tooltip content="Take the walkthrough" position="right">
         <button
           onClick={() => useWalkthroughStore.getState().start()}
-          className={`${railButtonBaseClass} qimchi-dark-hover-plain text-blue-600 hover:bg-blue-100 hover:text-blue-700`}
+          className={`${railButtonBaseClass} qimchi-dark-hover-plain group text-blue-600 hover:bg-blue-100 hover:text-blue-700`}
           aria-label="Take the walkthrough"
         >
-          <Compass size={17} />
+          <Compass size={17} className="transition-transform duration-500 group-hover:-rotate-45" />
         </button>
       </Tooltip>
+
+      <WhatsNewButton className={railButtonBaseClass} />
 
       <div className="flex-1" />
 

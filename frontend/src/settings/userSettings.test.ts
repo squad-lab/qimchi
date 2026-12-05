@@ -9,6 +9,14 @@ import {
 } from "./userSettings";
 
 describe("resolveSettings", () => {
+  it("keeps each string in the filter lists only once", () => {
+    const filters = resolveSettings({
+      filters: { heatmap: { order: ["fft", 3, "fft", "flip"], hidden: [null] } },
+    }).filters;
+    expect(filters.heatmap).toEqual({ order: ["fft", "flip"], hidden: [] });
+    expect(filters.line).toEqual(FACTORY_SETTINGS.filters.line);
+  });
+
   it("fills everything not stored from the defaults", () => {
     expect(resolveSettings({})).toEqual(FACTORY_SETTINGS);
     expect(resolveSettings({ general: { zoom: 1.25 } }).general).toEqual({

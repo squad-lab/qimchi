@@ -25,7 +25,8 @@ repository-code: "https://gitlab.com/squad-lab/qimchi"
 url: "https://qimchi.squad-lab.org"
 doi: 10.5281/zenodo.23537382
 license: AGPL-3.0-or-later
-version: 0.7.2
+version: 0.7.3
+date-released: 2026-12-05
 keywords:
   - data visualization
   - plotting

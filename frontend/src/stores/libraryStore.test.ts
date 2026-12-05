@@ -19,10 +19,13 @@ vi.mock("../services/libraryAPI", () => ({
   setHeart: vi.fn(),
   setTrash: vi.fn(),
   tagMeasurement: vi.fn(),
+  setTagColor: vi.fn(),
 }));
 
 import {
   createTag as apiCreateTag,
+  getLibraryStates,
+  getTags,
   registerMeasurement,
   setHeart,
   setTrash,
@@ -32,9 +35,25 @@ import {
 const RUN = "C:\\data\\run.zarr";
 const KEY = "C:/data/run.zarr";
 
+type Seed = Record<string, { uuid: string; hearted: boolean; trashed: boolean; tags: number[] }>;
+
+/** Seed measurement state using the paths shown by the Explorer. */
+const seedStates = (byPath: Seed) => {
+  const statesByUuid: Seed = {};
+  const uuidByPath: Record<string, string> = {};
+  for (const [path, state] of Object.entries(byPath)) {
+    statesByUuid[state.uuid] = state;
+    uuidByPath[path] = state.uuid;
+  }
+  useLibraryStore.setState({ statesByUuid, uuidByPath, lastSeenPath: {}, statesByPath: byPath });
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   useLibraryStore.setState({
+    statesByUuid: {},
+    uuidByPath: {},
+    lastSeenPath: {},
     statesByPath: {},
     tags: [],
     filterHeartedOnly: false,
@@ -77,9 +96,7 @@ describe("tag filter selection", () => {
 
 describe("getStateForPath", () => {
   it("looks up by the normalized key, whatever the caller passes", () => {
-    useLibraryStore.setState({
-      statesByPath: { [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] } },
-    });
+    seedStates({ [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] } });
 
     expect(useLibraryStore.getState().getStateForPath(RUN)?.hearted).toBe(true);
     expect(useLibraryStore.getState().getStateForPath("C:/data/run.zarr/")?.uuid).toBe("u1");
@@ -89,9 +106,7 @@ describe("getStateForPath", () => {
 
 describe("toggleHeart", () => {
   const seed = (hearted: boolean) =>
-    useLibraryStore.setState({
-      statesByPath: { [KEY]: { uuid: "u1", hearted, trashed: false, tags: [] } },
-    });
+    seedStates({ [KEY]: { uuid: "u1", hearted, trashed: false, tags: [] } });
 
   it("updates immediately, before the request settles", async () => {
     seed(false);
@@ -138,9 +153,7 @@ describe("toggleHeart", () => {
 
 describe("toggleTrash", () => {
   it("unhearts a measurement when trashing it", async () => {
-    useLibraryStore.setState({
-      statesByPath: { [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] } },
-    });
+    seedStates({ [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] } });
     vi.mocked(setTrash).mockResolvedValue({
       uuid: "u1",
       hearted: false,
@@ -156,9 +169,7 @@ describe("toggleTrash", () => {
   });
 
   it("updates immediately and rolls back on failure", async () => {
-    useLibraryStore.setState({
-      statesByPath: { [KEY]: { uuid: "u1", hearted: false, trashed: false, tags: [] } },
-    });
+    seedStates({ [KEY]: { uuid: "u1", hearted: false, trashed: false, tags: [] } });
     vi.mocked(setTrash).mockRejectedValue(new Error("503"));
 
     await useLibraryStore.getState().toggleTrash(RUN);
@@ -170,9 +181,7 @@ describe("toggleTrash", () => {
 
 describe("toggleTag", () => {
   const seed = (tags: number[]) =>
-    useLibraryStore.setState({
-      statesByPath: { [KEY]: { uuid: "u1", hearted: false, trashed: false, tags } },
-    });
+    seedStates({ [KEY]: { uuid: "u1", hearted: false, trashed: false, tags } });
 
   it("adds a tag the measurement does not have", async () => {
     seed([]);
@@ -236,21 +245,17 @@ describe("bulk actions", () => {
   const KEY2 = "C:/data/other.zarr";
 
   beforeEach(() => {
-    useLibraryStore.setState({
-      statesByPath: {
-        [KEY]: { uuid: "u1", hearted: false, trashed: false, tags: [] },
-        [KEY2]: { uuid: "u2", hearted: false, trashed: false, tags: [] },
-      },
+    seedStates({
+      [KEY]: { uuid: "u1", hearted: false, trashed: false, tags: [] },
+      [KEY2]: { uuid: "u2", hearted: false, trashed: false, tags: [] },
     });
   });
 
   it("applies one heart value to the whole selection, not a toggle each", async () => {
     // Toggling per row would flip a mixed selection half on and half off.
-    useLibraryStore.setState({
-      statesByPath: {
-        [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] },
-        [KEY2]: { uuid: "u2", hearted: false, trashed: false, tags: [] },
-      },
+    seedStates({
+      [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] },
+      [KEY2]: { uuid: "u2", hearted: false, trashed: false, tags: [] },
     });
     vi.mocked(setHeart).mockResolvedValue(undefined as never);
 
@@ -271,11 +276,9 @@ describe("bulk actions", () => {
   });
 
   it("unhearts measurements when moving them to trash", async () => {
-    useLibraryStore.setState({
-      statesByPath: {
-        [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] },
-        [KEY2]: { uuid: "u2", hearted: true, trashed: false, tags: [] },
-      },
+    seedStates({
+      [KEY]: { uuid: "u1", hearted: true, trashed: false, tags: [] },
+      [KEY2]: { uuid: "u2", hearted: true, trashed: false, tags: [] },
     });
     vi.mocked(setTrash).mockImplementation(async (uuid) => ({
       uuid,
@@ -310,17 +313,16 @@ describe("folders", () => {
   });
 
   it("applies descendant hearts cleared by the folder trash request", async () => {
-    useLibraryStore.setState({
-      statesByPath: {
-        [FOLDER]: { uuid: "f1", hearted: false, trashed: false, tags: [] },
-        [CHILD]: { uuid: "u1", hearted: true, trashed: false, tags: [] },
-      },
+    seedStates({
+      [FOLDER]: { uuid: "f1", hearted: false, trashed: false, tags: [] },
+      [CHILD]: { uuid: "u1", hearted: true, trashed: false, tags: [] },
     });
     vi.mocked(setTrash).mockResolvedValue({
       uuid: "f1",
       hearted: false,
       trashed: true,
       unhearted_paths: ["C:\\data\\cooldown\\day2\\run.zarr"],
+      unhearted_uuids: ["u1"],
     });
 
     await useLibraryStore.getState().toggleTrash(FOLDER, true);
@@ -379,5 +381,76 @@ describe("folders", () => {
 
     expect(effectiveState(states, path)).toEqual({ hearted: false, trashed: true });
     expect(states[path].hearted).toBe(true);
+  });
+
+  it("passes a QCoDeS database's and date folder's marks to its runs", () => {
+    const db = "C:/data/fridge.db";
+    const day = `${db}#date=2026-10-23`;
+    const run = `${db}#run_id=4`;
+    const otherRun = `${db}#run_id=1`;
+    const parents = { [run]: day, [otherRun]: `${db}#date=2026-10-22` };
+
+    const dbHearted = { [db]: { uuid: "d", hearted: true, trashed: false, tags: [] } };
+    expect(effectiveState(dbHearted, "C:\\data\\fridge.db#run_id=4", parents).hearted).toBe(true);
+    expect(inheritedState(dbHearted, "C:/data/fridge.dbx#run_id=4").hearted).toBe(false);
+
+    const dayTrashed = { [day]: { uuid: "t", hearted: false, trashed: true, tags: [5] } };
+    expect(inheritedState(dayTrashed, run, parents)).toEqual({
+      hearted: false,
+      trashed: true,
+      tags: [5],
+    });
+    expect(isPathTrashed(dayTrashed, otherRun, parents)).toBe(false);
+  });
+});
+
+describe("measurements that move", () => {
+  const OLD = "C:/data/old/run.zarr";
+  const NEW = "C:/data/new/renamed.zarr";
+
+  it("shows measurement state at the path currently reported by Explorer", () => {
+    useLibraryStore.setState({
+      statesByUuid: { u1: { uuid: "u1", hearted: true, trashed: false, tags: [2] } },
+      lastSeenPath: { u1: OLD },
+      uuidByPath: {},
+    });
+
+    useLibraryStore.getState().setPathUuids({ "C:\\data\\new\\renamed.zarr": "u1" });
+
+    expect(useLibraryStore.getState().getStateForPath(NEW)?.hearted).toBe(true);
+    expect(useLibraryStore.getState().getStateForPath(NEW)?.tags).toEqual([2]);
+  });
+
+  it("falls back to the last known path", async () => {
+    vi.mocked(getLibraryStates).mockResolvedValue([
+      { uuid: "u1", abs_path: "C:\\data\\old\\run.zarr", hearted: true, trashed: false, tags: [] },
+    ]);
+    vi.mocked(getTags).mockResolvedValue([]);
+
+    await useLibraryStore.getState().fetchStates();
+
+    expect(useLibraryStore.getState().getStateForPath(OLD)?.hearted).toBe(true);
+  });
+
+  it("does not reuse state when a path now contains another measurement", () => {
+    useLibraryStore.setState({
+      statesByUuid: { u1: { uuid: "u1", hearted: true, trashed: false, tags: [] } },
+      lastSeenPath: { u1: OLD },
+      uuidByPath: {},
+    });
+
+    useLibraryStore.getState().setPathUuids({ [OLD]: "u2" });
+
+    expect(useLibraryStore.getState().getStateForPath(OLD)).toBeUndefined();
+  });
+
+  it("updates every path associated with a measurement", async () => {
+    seedStates({ [OLD]: { uuid: "u1", hearted: false, trashed: false, tags: [] } });
+    useLibraryStore.getState().setPathUuids({ [NEW]: "u1" });
+    vi.mocked(setHeart).mockResolvedValue(undefined as never);
+
+    await useLibraryStore.getState().toggleHeart(OLD);
+
+    expect(useLibraryStore.getState().getStateForPath(NEW)?.hearted).toBe(true);
   });
 });

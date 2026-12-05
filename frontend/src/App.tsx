@@ -16,6 +16,7 @@ import { useSidebarStore } from "./stores/sidebarStore";
 import { useThemeStore } from "./stores/themeStore";
 import HelpModal from "./components/HelpModal";
 import SettingsModal from "./components/SettingsModal";
+import { useSettingsModalStore } from "./stores/settingsModalStore";
 import PinnedParameters from "./components/PinnedParameters";
 import UpdateDialog from "./components/UpdateDialog";
 import BugReportModal from "./components/BugReportModal";
@@ -31,6 +32,13 @@ import { useWalkthroughStore } from "./walkthrough/walkthroughStore";
 import { isHeldBackByWalkthrough } from "./walkthrough/steps";
 import { isPathTrashed, useLibraryStore } from "./stores/libraryStore";
 import { readSessionValue, SESSION_KEYS, writeSessionValue } from "./utils/sessionRestore";
+import {
+  EMPTY_SELECTION,
+  parseSelection,
+  reconcileSelection,
+  selectOnly,
+  type BasketSelection,
+} from "./utils/basketSelection";
 
 // Browser default, and what the rem-based Tailwind scales assume at 100%.
 const BASE_FONT_SIZE_PX = 16;
@@ -42,15 +50,23 @@ const AppContent: React.FC = () => {
   // Several adds can run in one event (a multi-selection, a drop), before the
   // state re-renders, so the limit is checked against this synchronous copy.
   const basketItemsRef = useRef<BasketItem[]>(basketItems);
+  const [basketSelection, setBasketSelection] = useState<BasketSelection>(() =>
+    reconcileSelection(
+      parseSelection(readSessionValue<unknown>(SESSION_KEYS.basketSelection, EMPTY_SELECTION)),
+      [],
+      basketItems.map((item) => item.id),
+    ),
+  );
   const lastLimitWarningRef = useRef(0);
   const { showToast } = useToast();
   const [selectedNode, setSelectedNode] = useState<TreeNode | null>(null);
   const [loadingAttributes, setLoadingAttributes] = useState<Set<string>>(new Set());
   const [notesSelectedItemId, setNotesSelectedItemId] = useState<string | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const isSettingsOpen = useSettingsModalStore((state) => state.isOpen);
+  const settingsSection = useSettingsModalStore((state) => state.section);
+  const { open: openSettings, close: closeSettings } = useSettingsModalStore.getState();
   const [isBugReportOpen, setIsBugReportOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<string | undefined>();
   const { setSidebarCollapsed, setNotesCollapsed, updateExplorerState } = useSidebarStore();
   const theme = useThemeStore((state) => state.theme);
   const zoomLevel = useSettingsStore((state) => state.settings.general.zoom);
@@ -163,6 +179,24 @@ const AppContent: React.FC = () => {
     setNotesSelectedItemId(itemId);
   };
 
+  // Update selection whenever Basket contents change.
+  const commitBasket = (next: BasketItem[], select?: string) => {
+    const before = basketItemsRef.current.map((item) => item.id);
+    basketItemsRef.current = next;
+    setBasketItems(next);
+    setBasketSelection((selection) =>
+      select
+        ? selectOnly(select)
+        : reconcileSelection(
+            selection,
+            before,
+            next.map((item) => item.id),
+          ),
+    );
+  };
+  const commitBasketRef = useRef(commitBasket);
+  commitBasketRef.current = commitBasket;
+
   // Returns whether the item was newly added, so callers skip loading its attributes otherwise.
   const handleAddToBasket = (item: BasketItem): boolean => {
     try {
@@ -177,7 +211,8 @@ const AppContent: React.FC = () => {
         return false;
       }
 
-      if (isPathTrashed(useLibraryStore.getState().statesByPath, item.path)) {
+      const { statesByPath, virtualParents } = useLibraryStore.getState();
+      if (isPathTrashed(statesByPath, item.path, virtualParents)) {
         showToast(
           "Restore this measurement or its parent folder before adding it to the Basket.",
           "warning",
@@ -202,9 +237,7 @@ const AppContent: React.FC = () => {
       }
 
       // Prepend so newly added items appear at the beginning of the basket.
-      const next = [item, ...current];
-      basketItemsRef.current = next;
-      setBasketItems(next);
+      commitBasket([item, ...current], item.id);
       // Keep Notes dropdown aligned to the latest added basket item.
       setNotesSelectedItemId(item.id);
       return true;
@@ -245,14 +278,11 @@ const AppContent: React.FC = () => {
   }, [datasetKeys, openNotesPanel]);
 
   const handleRemoveBasketItem = (id: string) => {
-    const next = basketItemsRef.current.filter((item) => item.id !== id);
-    basketItemsRef.current = next;
-    setBasketItems(next);
+    commitBasket(basketItemsRef.current.filter((item) => item.id !== id));
   };
 
   const handleClearBasket = () => {
-    basketItemsRef.current = [];
-    setBasketItems([]);
+    commitBasket([]);
   };
 
   const handleUpdateBasketItemAttributes = (itemId: string, attributes: AttrData) => {
@@ -308,6 +338,10 @@ const AppContent: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    writeSessionValue(SESSION_KEYS.basketSelection, basketSelection);
+  }, [basketSelection]);
+
   const addDatasetToBasketRef = useRef(addDatasetToBasket);
   addDatasetToBasketRef.current = addDatasetToBasket;
 
@@ -320,22 +354,17 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (!walkthroughActive) return;
     setIsHelpOpen(false);
-    setIsSettingsOpen(false);
+    closeSettings();
     setIsBugReportOpen(false);
-  }, [walkthroughActive]);
+  }, [walkthroughActive, closeSettings]);
   useEffect(
     () =>
       registerWalkthrough({
         addToBasket: (item) => addDatasetToBasketRef.current(item),
         basketItems: () => basketItemsRef.current,
-        removeFromBasket: (id) => {
-          basketItemsRef.current = basketItemsRef.current.filter((item) => item.id !== id);
-          setBasketItems(basketItemsRef.current);
-        },
-        clearBasket: () => {
-          basketItemsRef.current = [];
-          setBasketItems([]);
-        },
+        removeFromBasket: (id) =>
+          commitBasketRef.current(basketItemsRef.current.filter((item) => item.id !== id)),
+        clearBasket: () => commitBasketRef.current([]),
       }),
     [registerWalkthrough],
   );
@@ -346,7 +375,7 @@ const AppContent: React.FC = () => {
   };
 
   useShortcut("toggle-help", () => setIsHelpOpen((prev) => !prev));
-  useShortcut("toggle-settings", () => setIsSettingsOpen((prev) => !prev));
+  useShortcut("toggle-settings", () => useSettingsModalStore.getState().toggle());
 
   // TODO: WIP <:egg:>
   // Deep-link open (used by the open_in_qimchi MCP tool). On first load, read
@@ -394,12 +423,11 @@ const AppContent: React.FC = () => {
               onOpenHelp={() => setIsHelpOpen(true)}
               onOpenBugReport={() => {
                 setIsHelpOpen(false);
-                setIsSettingsOpen(false);
+                closeSettings();
                 setIsBugReportOpen(true);
               }}
               onOpenSettings={(section) => {
-                setSettingsSection(section);
-                setIsSettingsOpen(true);
+                openSettings(section);
               }}
             />
           }
@@ -426,6 +454,8 @@ const AppContent: React.FC = () => {
               <Viewer
                 onSelectNode={handleSelectNode}
                 basketItems={basketItems}
+                basketSelection={basketSelection}
+                onBasketSelectionChange={setBasketSelection}
                 onRemoveBasketItem={handleRemoveBasketItem}
                 onClearBasket={handleClearBasket}
                 onAddToBasket={handleAddToBasket}
@@ -452,10 +482,7 @@ const AppContent: React.FC = () => {
       <SettingsModal
         isOpen={isSettingsOpen}
         initialSection={settingsSection}
-        onClose={() => {
-          setIsSettingsOpen(false);
-          setSettingsSection(undefined);
-        }}
+        onClose={closeSettings}
       />
       <PinnedParameters basketItems={basketItems} />
       <BugReportModal isOpen={isBugReportOpen} onClose={() => setIsBugReportOpen(false)} />

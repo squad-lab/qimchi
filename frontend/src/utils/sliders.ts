@@ -1,10 +1,35 @@
-import type { SliderConfig } from "../components/interfaces";
+import type { SliderConfig, SliderReduction } from "../components/interfaces";
+import { engineeringFormatter } from "./engineeringFormat";
 
-/** Format a slider index as its label when labels are available. */
+export const SLIDER_REDUCTIONS: readonly SliderReduction[] = ["mean", "std"];
+
+export const isSliderReduction = (value: unknown): value is SliderReduction =>
+  SLIDER_REDUCTIONS.includes(value as SliderReduction);
+
+/** Set how a slider uses its dimension; `undefined` picks one value. */
+export const withSliderMode = (
+  config: SliderConfig,
+  mode: SliderReduction | undefined,
+): SliderConfig => {
+  const next = { ...config };
+  if (mode) next.mode = mode;
+  else delete next.mode;
+  return next;
+};
+
+/** Return whether two slider states would draw different data. */
+export const sliderChanged = (a?: SliderConfig, b?: SliderConfig): boolean =>
+  a?.value !== b?.value || a?.mode !== b?.mode;
+
+/**
+ * Format a slider value as its label, or use the SI prefix selected for the
+ * slider's range, matching the plot axes.
+ */
 export const sliderText = (config: SliderConfig, value: number): string =>
-  config.labels?.[Math.round(value)] ?? value.toFixed(6);
+  config.labels?.[Math.round(value)] ??
+  engineeringFormatter(config.unit, [config.min, config.max])(value);
 
-/** Merge backend slider definitions with valid values from the current plot state. */
+/** Merge backend slider definitions with valid values and modes from the current plot state. */
 export const visibleSliders = (
   available: Record<string, SliderConfig>,
   current: Record<string, SliderConfig>,
@@ -12,7 +37,10 @@ export const visibleSliders = (
   Object.fromEntries(
     Object.entries(available).map(([key, config]) => [
       key,
-      { ...config, value: current[key]?.value ?? config.min },
+      withSliderMode(
+        { ...config, value: current[key]?.value ?? config.min },
+        current[key] ? current[key].mode : config.mode,
+      ),
     ]),
   );
 
