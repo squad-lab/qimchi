@@ -113,6 +113,9 @@ First, ensure Docker is installed on your system. You can find installation inst
 > [!important]
 > Docker might require administrative privileges to be installed and run.
 
+> [!warning]
+> Qimchi has no login. Anyone who can reach it can browse and download every file the server can read, including files outside your data folder. Run it on your own computer, or on a network you trust. To make it reachable from elsewhere, put a reverse proxy with auth in front of it, as in the [Advanced Setup](#advanced-setup-with-https).
+
 #### Basic Setup
 
 To get started quickly without domain configuration, use the following `compose.yaml` file:
@@ -128,8 +131,9 @@ services:
     container_name: qimchi
     restart: unless-stopped
     ports:
-      # The container serves on 8001; the left-hand side is the port you visit.
-      - 80:8001
+      # The container serves on 8001; 80 is the port you visit. 127.0.0.1
+      # keeps Qimchi reachable from this computer only.
+      - 127.0.0.1:80:8001
     volumes:
       - ./qimchi/data:/root/.qimchi/
       - /your/data/:/data/
@@ -143,7 +147,7 @@ services:
 
 Environment variables can be provided via a `.env` file. Please see [Environment Variables](#environment-variables) for details.
 
-This setup exposes Qimchi on `localhost:80`.
+This setup makes Qimchi available at `localhost:80`, on this computer only. To reach it from other computers on a trusted network, change the port line to `80:8001` and add the server's name to `QIMCHI_ALLOWED_HOSTS` (for example `- QIMCHI_ALLOWED_HOSTS=labserver`). Qimchi refuses requests addressed to any other name.
 
 **Start the service:**
 ```bash
@@ -158,7 +162,7 @@ docker compose up -d
 
 #### Advanced Setup (with HTTPS)
 
-For production deployments with HTTPS and domain support (e.g., via Cloudflare), use the following `compose.yaml` configuration:
+For deployments with HTTPS and domain support (e.g., via Cloudflare), use the following `compose.yaml` configuration. Its nginx sets password auth before passing anything to Qimchi.
 
 ```yaml
 networks:
@@ -213,11 +217,13 @@ services:
       - /your/data/:/data/
     networks:
       - squad
+    environment:
+      - QIMCHI_ALLOWED_HOSTS=plot.domain.org
 ```
 
 For the `.env` file, please refer to the [Environment Variables](#environment-variables) section. Additionally, you need to set the `CLOUDFLARE_API_TOKEN` variable for Certbot to manage TLS certificates.
 
-Example NGINX configuration (`./nginx/conf.d/default.conf`):
+Example nginx configuration (`./nginx/conf.d/default.conf`):
 
 ```nginx
 server {
@@ -237,6 +243,10 @@ server {
     ssl_certificate /etc/letsencrypt/live/domain.org/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/domain.org/privkey.pem;
 
+    # NOTE: Qimchi has no login
+    auth_basic "Qimchi";
+    auth_basic_user_file /etc/nginx/conf.d/qimchi.htpasswd;
+
     location / {
         proxy_pass http://qimchi:8001;
         proxy_set_header Host $host;
@@ -250,7 +260,16 @@ server {
 }
 ```
 
-This setup uses Certbot with Cloudflare for automatic TLS certificate renewal. Be sure to replace `domain.org` and `plot.domain.org` with your actual domain names.
+This setup uses Certbot with Cloudflare for automatic TLS certificate renewal. Be sure to replace `domain.org` and `plot.domain.org` with your actual domain names, here and in `QIMCHI_ALLOWED_HOSTS`.
+
+Create the password file before starting nginx, with one line per user:
+
+```bash
+printf 'alice:%s\n' "$(openssl passwd -apr1)" >> ./nginx/conf.d/qimchi.htpasswd
+```
+
+> [!important]
+> Everyone with a password can read every file the Qimchi container can read. Mount only the data you want the users to see.
 
 > [!note]
 > The `CLOUDFLARE_API_TOKEN` environment variable is used to authenticate with Cloudflare's DNS API for domain verification.
@@ -415,7 +434,9 @@ For manual installation with full control over the setup process, follow these s
    cd ../backend
    export PYTHONPATH="$PWD"
    export SERVE_STATIC_FILES="true"
-   # Use --host 0.0.0.0 instead to reach it from another machine on the network.
+   # Qimchi has no login: anyone who can reach it can read your files. To use it
+   # from another computer on a trusted network, use --host 0.0.0.0 and add this
+   # computer's name to QIMCHI_ALLOWED_HOSTS.
    uvicorn main:app --host 127.0.0.1 --port 8001 --workers 1 --log-level info --ws-max-size 200000000 --ws-ping-interval 20 --ws-ping-timeout 20
    ```
 
@@ -443,6 +464,7 @@ Set these in `backend/.env` or via Docker environment:
 - `QIMCHI_LIVE_MAINTENANCE_INTERVAL`: Seconds between checks on the live-measurement list (default: 30)
 - `QIMCHI_LIVE_POLL_WINDOW`: Seconds that one fetch of a live measurement is shared by all the plots showing it (default: 0.5)
 - `QIMCHI_NOTES_MD_EXPORT`: Also mirror notes to `.md` files next to the measurements (default: on)
+- `QIMCHI_ALLOWED_HOSTS`: Host names, besides `localhost`, `127.0.0.1` and `::1`, separated by commas. `*.domain.org` matches every subdomain and `*` turns the check off. Qimchi refuses requests addressed to any other name, so that a website cannot reach a Qimchi running on your computer by pointing its own domain at it.
 
 > [!note]
 > Qimchi runs as a single uvicorn worker.

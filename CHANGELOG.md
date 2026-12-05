@@ -66,6 +66,7 @@
 - [Fix] The tag menu is no longer cut off at the right edge of the window.
 - [Fix] Squared units keep their prefixes: 0.0021 m² displays as 2100 mm² instead of 2.1 m², and units written as mm² or kV² remain unchanged. Rates such as V/s are no longer rewritten as Hz·V.
 - [Fix] Long plot titles wrap to a second line on narrow plots and are shortened in the middle only when two lines do not fit. Color-bar titles align with the bar and wrap within the right margin without splitting their units. Exports use the same title layout.
+- [Fix] Qimchi accepts requests only when addressed to localhost, 127.0.0.1, ::1, or a host listed in `QIMCHI_ALLOWED_HOSTS`. This prevents a malicious website from reaching a Qimchi running on your computer by pointing its own domain at it. The Docker setup is now reachable only from the computer it runs on unless you publish it, and the README explains how to set up auth on a shared server.
 - [Misc] Initial Explorer scans are faster for folders containing many Zarr stores.
 - [Misc] Measurement loading and plotting no longer wait for downloads, image exports, Send to Notes, or live-registry checks. Downloads also avoid recompressing data that is already compressed.
 - [Misc] QCoDeS databases are read with the bundled QCoDeS 0.59, which opens databases up to schema version 9 and upgrades older ones in place.

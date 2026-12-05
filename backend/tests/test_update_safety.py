@@ -78,7 +78,7 @@ def test_index_html_is_served_uncacheable():
     """
     import main
 
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="http://localhost")
     try:
         resp = client.get("/")
         if resp.status_code != 200 or "text/html" not in resp.headers.get(

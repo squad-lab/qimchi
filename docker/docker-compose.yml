@@ -9,11 +9,15 @@ services:
     container_name: qimchi
     restart: unless-stopped
     ports:
-      - "8001:8001"
+      # Only this computer can reach Qimchi. See the README before publishing
+      # it on a network: Qimchi has no login.
+      - "127.0.0.1:8001:8001"
     environment:
       LOG_LEVEL: "INFO"
       ENABLE_KALEIDO_WARMUP: "${ENABLE_KALEIDO_WARMUP:-0}"
       SERVE_STATIC_FILES: "true"
+      # Host names besides localhost that Qimchi should respond to, comma-separated.
+      QIMCHI_ALLOWED_HOSTS: "${QIMCHI_ALLOWED_HOSTS:-}"
     volumes:
       - ../data:/data:rw
     healthcheck:

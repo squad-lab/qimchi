@@ -28,6 +28,7 @@ from api import (
     plots,
     settings,
 )
+from api.hosts import AllowedHostsMiddleware
 from api.shared.db import db_status, run_migrations, seed_local_user, set_db_status
 
 # Load environment variables from file
@@ -222,6 +223,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(AllowedHostsMiddleware)
 
 # Requests slower than this are logged with their duration.
 _SLOW_REQUEST_SECONDS = 1.0
