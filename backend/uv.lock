@@ -2913,7 +2913,7 @@ requires-dist = [
     { name = "pytest-timeout", marker = "extra == 'test'", specifier = ">=2,<3" },
     { name = "python-dotenv", specifier = "~=1.2.0" },
     { name = "qcodes", specifier = "~=0.59.0" },
-    { name = "qimchi-connect", specifier = "~=0.4.2" },
+    { name = "qimchi-connect", specifier = "~=0.4.3" },
     { name = "quantify-core", marker = "extra == 'quantify-tests'" },
     { name = "rich", specifier = "~=14.3.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.16.6" },
@@ -2958,7 +2958,7 @@ test = [
 
 [[package]]
 name = "qimchi-connect"
-version = "0.4.2"
+version = "0.4.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -2966,9 +2966,9 @@ dependencies = [
     { name = "xarray" },
     { name = "zarr" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6e/25/40015305d82d721008bd83edfa68dac6645f0741c8b3d1c0ac5b77dd763a/qimchi_connect-0.4.2.tar.gz", hash = "sha256:36d8f7d54e63b339a36fc0977b009ec8608bb58e4cda62935ce33772b4b127c7", size = 249891, upload-time = "2026-11-30T11:37:22.911Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/6a/2caa94a92e55648cf3a46adfd03d39e874b7c753fac63939d42c23d9eaf1/qimchi_connect-0.4.3.tar.gz", hash = "sha256:38c9dedc05f5deafcd10e8815a30eeeda9a351960b31ec949e5f99412e5fa590", size = 250777, upload-time = "2026-12-05T16:16:21.594Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/86/0839a9d069789fb97bbad016f38a4b466232084664fdb94f1d63c614fe1d/qimchi_connect-0.4.2-py3-none-any.whl", hash = "sha256:3f137e3aa97ceebae03d016e78a044cfbfec0aa0bee973285576cfe455e2b30e", size = 44739, upload-time = "2026-11-30T11:37:21.847Z" },
+    { url = "https://files.pythonhosted.org/packages/80/15/c8366deb82b140e3bf47a6163ff56c19ba77326d46567b74062d4d1f0cc2/qimchi_connect-0.4.3-py3-none-any.whl", hash = "sha256:97760ba46603b67956053a9b369b8a3af933a5ff32aaa78a16ea08a6e0a35d3c", size = 44969, upload-time = "2026-12-05T16:16:20.345Z" },
 ]
 
 [[package]]
