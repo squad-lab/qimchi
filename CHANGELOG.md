@@ -1,6 +1,6 @@
 ## Qimchi Changelog
 
-### v0.7.3 - Unreleased
+### v0.7.3 - 2026-12-05
 
 - [Feature] Plot titles identify QCoDeS runs by number and name, Quantify datasets by name and TUID, and files by name and folder. Source details appear below the title, LineCuts name their axes, and long names are shortened in the middle.
 - [Feature] Exported QCoDeS images include the run number in their filenames, including images sent to Notes.
