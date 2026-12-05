@@ -1,3 +1,12 @@
+<!--
+Please keep this merge request concise and check every claim and changed line.
+AI/LLM tools are welcome as aids, but please review their output and take part
+in the discussion. Merge requests that appear largely LLM-generated and have
+not been checked by their author may be closed. We recommend that
+non-maintainers open no more than one merge request in any seven-day period.
+See CONTRIBUTING.md.
+-->
+
 ## Description
 <!-- Provide a brief description of the changes in this merge request -->
 
@@ -31,6 +40,7 @@ Closes #
 <!-- Provide specific test cases or scenarios -->
 
 ## Checklist
+- [ ] I understand and have reviewed every change in this merge request
 - [ ] My code follows the project's style guidelines
 - [ ] I have performed a self-review of my own code
 - [ ] I have commented my code, particularly in hard-to-understand areas

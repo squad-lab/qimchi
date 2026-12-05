@@ -2,6 +2,12 @@
 
 Keep changes focused, add tests for new behavior or bug fixes, and describe the changes and checks in your merge request. Include screenshots for visible interface changes.
 
+## AI-assisted contributions
+
+AI and LLM tools are welcome as aids, but contributions to an open-source project are most meaningful when the person submitting them has reviewed and understands the result. Please verify technical claims and changed code against the current repository, keep reports and descriptions concise, and stay involved if clarification or revisions are needed during review. **Maintainers may close issues or merge requests that appear largely LLM-generated and have not received enough human review, particularly when the author cannot clarify or follow up on them.** When it would help with review, maintainers may ask for the relevant prompts, outputs and model version. Remove any private or sensitive information before sharing this material.
+
+To give each contribution enough review time, we recommend that non-maintainers open no more than one merge request in any seven-day period unless a maintainer invites another. Where possible, finish the review of an existing merge request before opening the next one. This helps maintainers and reviewers give each contribution focused and timely feedback.
+
 ## Development setup
 
 Use uv and Node.js 22.12 or later. See the README's [manual installation instructions](README.md#expert-installation) for system dependencies, image-export setup and the backend launch command.

@@ -1,3 +1,11 @@
+<!--
+Please keep this report concise and check its claims against the current
+project. AI/LLM tools are welcome as aids, but please review their output so the
+report reflects your own understanding. Reports that appear largely
+LLM-generated and have not been checked by their author may be closed. See
+CONTRIBUTING.md.
+-->
+
 ## Summary
 <!-- Summarize the issue. Add a screenshot if it helps. -->
 
