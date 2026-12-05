@@ -107,7 +107,9 @@ const TagFilterMenu = ({ anchorEl, tags, selectedTagIds, onToggle, onClear, onCl
                 >
                   {active && <Check size={10} />}
                 </span>
-                <span className="truncate">#{tag.name}</span>
+                <span className="truncate" style={tag.color ? { color: tag.color } : undefined}>
+                  #{tag.name}
+                </span>
               </button>
             );
           })
