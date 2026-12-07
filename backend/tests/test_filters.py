@@ -1286,6 +1286,48 @@ def test_qanary_titles_are_unchanged_and_unnamed_data_keeps_the_fallback():
     assert figures.plot_title_layout({}, "signal vs gate")["text"] == "signal vs gate"
 
 
+def test_figures_carry_the_measurement_start():
+    dataset = xr.Dataset(
+        {"current": (("bias", "gate"), np.arange(6.0).reshape(2, 3))},
+        coords={"bias": [0.0, 1.0], "gate": [0.0, 1.0, 2.0]},
+    )
+    qanary = {"Timestamp": "2026-08-17T20:25:24+02:00"}
+    line = figures.Line(qanary, dataset, ["gate"], ["current"]).plot().to_dict()
+    heatmap = figures.HeatMap(qanary, dataset, ["bias", "gate"], ["current"]).plot()
+
+    assert line["layout"]["meta"]["qimchi_measured_at"] == qanary["Timestamp"]
+    assert (
+        heatmap.to_dict()["layout"]["meta"]["qimchi_measured_at"] == qanary["Timestamp"]
+    )
+    assert figures.measured_at_meta({"run_timestamp": np.float64(1.7e9)}) == {
+        "qimchi_measured_at": 1.7e9
+    }
+    assert figures.measured_at_meta({"Timestamp": "N/A"}) == {}
+    assert (
+        "qimchi_measured_at"
+        not in (
+            figures.Line({}, dataset, ["gate"], ["current"])
+            .plot()
+            .to_dict()["layout"]["meta"]
+        )
+    )
+
+
+def test_measurement_start_reads_qanary_qcodes_elicit_and_quantify():
+    qanary = {"Timestamp": "2026-08-17T20:25:24+02:00"}
+    assert figures.measurement_start(qanary) == "2026-08-17T20:25:24+02:00"
+    assert figures.measurement_start({"run_timestamp": "2026-08-17 20:25:24"}) == (
+        "2026-08-17 20:25:24"
+    )
+    elicit = {"elicit version": "cda75c98", "date": "2026-11-09 16:17:24.829546"}
+    assert figures.measurement_start(elicit) == "2026-11-09 16:17:24"
+    assert figures.measurement_start({"date": "2026-11-09"}) is None
+    quantify = {"tuid": "20260902-172313-694-c1732f"}
+    assert figures.measurement_start(quantify) == "2026-09-02 17:23:13"
+    assert figures.measurement_start({"tuid": "fake-3d"}) is None
+    assert figures.measurement_start({"run_timestamp": -1}) is None
+
+
 def test_long_titles_are_shortened_in_the_middle():
     title = figures.plot_title_layout(
         {"path": "/data/" + "a" * 40 + "_the_end_of_a_very_long_name.nc"}, "fallback"

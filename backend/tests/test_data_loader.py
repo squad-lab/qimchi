@@ -832,6 +832,14 @@ def test_datatree_reference_loads_selected_node_dataset(tmp_path, monkeypatch):
 # coordinates and grid metadata.
 
 
+def test_quantify_start_time_is_read_from_the_tuid():
+    from api import dirtree
+
+    payload = dirtree.build_attrs_payload(_quantify_1d_dataset())
+
+    assert payload["Timestamp"] == "2026-09-02 17:23:13"
+
+
 def _quantify_1d_dataset() -> xr.Dataset:
     x_vals = np.linspace(-1, 1, 21)
     ds = xr.Dataset(

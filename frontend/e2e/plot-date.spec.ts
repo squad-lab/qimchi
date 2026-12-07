@@ -32,3 +32,26 @@ test("plot date can be hidden in Settings", async ({ page }) => {
 
   await expect(page.locator(".plot-date-badge")).toHaveCount(0);
 });
+
+test("plot keeps its date after its measurement leaves the Basket", async ({ page }) => {
+  await openPlot(page);
+  await expect(page.locator(".plot-date-badge")).toHaveText("16-09-2026 09:00:05");
+
+  await page.getByRole("button", { name: "Clear basket" }).click();
+
+  await expect(page.locator(".js-plotly-plot")).toHaveCount(1);
+  await expect(page.locator(".plot-date-badge")).toHaveText("16-09-2026 09:00:05");
+});
+
+test("plot shows when no start time is available", async ({ page }) => {
+  const api = await mockLiveHeatmapApi(page);
+  api.measuredAt = null;
+  await mockSettingsApi(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Live Measurements" }).click();
+  await page.getByText("live-heat", { exact: true }).dblclick();
+
+  await expect(page.locator(".plot-date-badge")).toHaveText("Start time unavailable", {
+    timeout: 15_000,
+  });
+});

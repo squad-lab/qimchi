@@ -250,3 +250,22 @@ async def test_a_row_cached_before_unlabelled_dimensions_is_built_again(tmp_path
     _register(str(nc), payload)
 
     assert await library.get_cached_attrs(str(nc)) is None
+
+
+@pytest.mark.asyncio
+async def test_a_quantify_row_cached_without_its_start_time_is_built_again(tmp_path):
+    nc = tmp_path / "run.nc"
+    dataset = _dataset()
+    dataset.attrs["tuid"] = "20260902-172313-694-c1732f"
+    dataset.to_netcdf(nc)
+    with xr.open_dataset(nc) as ds:
+        payload = build_attrs_payload(ds)
+    assert payload["Timestamp"] == "2026-09-02 17:23:13"
+
+    # Qimchi 0.7.3 and earlier cached Quantify runs without a start time.
+    _register(str(nc), {**payload, "Timestamp": "N/A"})
+    assert await library.get_cached_attrs(str(nc)) is None
+
+    await library.store_cached_attrs(str(nc), payload)
+    cached = await library.get_cached_attrs(str(nc))
+    assert cached is not None and cached["Timestamp"] == "2026-09-02 17:23:13"

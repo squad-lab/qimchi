@@ -358,23 +358,16 @@ const PlotWrapper: React.FC<Props> = ({
   const showDate = useSettingsStore((state) => state.settings.plots.showDate);
   const dateFormat = useSettingsStore((state) => state.settings.plots.dateFormat);
   const dateSeconds = useSettingsStore((state) => state.settings.plots.dateSeconds);
-  const measurementDate = showDate
-    ? formatMeasurementDate(
-        measurementStart(measurementInfo as Record<string, unknown> | undefined),
-        dateFormat,
-        { seconds: dateSeconds },
-      )
-    : null;
-  const dateBadge = measurementDate ? (
-    <div
-      className="plot-date-badge absolute bottom-1 left-3 z-20 inline-flex items-center rounded-full border border-gray-200 bg-white/90 px-2 py-0.5 shadow-sm dark:bg-gray-800/90"
-      aria-label={`Measured ${measurementDate}`}
-    >
-      <span className="text-xs font-medium tabular-nums text-gray-700 dark:text-gray-200">
-        {measurementDate}
-      </span>
-    </div>
-  ) : null;
+  // Keep the last measurement details so exports work after its Basket card is removed.
+  const plotPath = plotConfig?.fpath;
+  const lastMeasurementInfo = useRef<{ fpath?: string; info?: AttrData }>({});
+  useEffect(() => {
+    if (measurementInfo) lastMeasurementInfo.current = { fpath: plotPath, info: measurementInfo };
+  }, [measurementInfo, plotPath]);
+  const exportMeasurementInfo = () => {
+    const last = lastMeasurementInfo.current;
+    return measurementInfo ?? (last.fpath === plotPath ? last.info : undefined);
+  };
   const interfaceZoom = useSettingsStore((state) => state.settings.general.zoom);
   // A plot stores only what differs from the user's defaults, so changing a
   // default in Settings reaches every plot that has not overridden that value.
@@ -416,6 +409,38 @@ const PlotWrapper: React.FC<Props> = ({
   const [originalPlotJson, setOriginalPlotJson] = useState<PlotlyJSON>(plotJson);
   // Store the base plot JSON (original or filtered, before appearance modifications)
   const [basePlotJson, setBasePlotJson] = useState<PlotlyJSON>(plotJson);
+  // Use the figure metadata because Next and Previous replace originalPlotJson
+  // without changing the plotJson prop.
+  const figureStart = (
+    originalPlotJson.layout?.meta as { qimchi_measured_at?: unknown } | undefined
+  )?.qimchi_measured_at;
+  const measurementDate = showDate
+    ? formatMeasurementDate(
+        figureStart ?? measurementStart(measurementInfo as Record<string, unknown> | undefined),
+        dateFormat,
+        { seconds: dateSeconds },
+      )
+    : null;
+  // Wait for the figure metadata before showing that its start time is unavailable.
+  const dateBadge =
+    showDate && (measurementDate || originalPlotJson.layout?.meta) ? (
+      <div
+        className="plot-date-badge absolute bottom-1 left-3 z-20 inline-flex items-center rounded-full border border-gray-200 bg-white/90 px-2 py-0.5 shadow-sm dark:bg-gray-800/90"
+        role="note"
+        aria-label={measurementDate ? `Measured ${measurementDate}` : undefined}
+        title={measurementDate ? undefined : "No start time is available for this measurement."}
+      >
+        {measurementDate ? (
+          <span className="text-xs font-medium tabular-nums text-gray-700 dark:text-gray-200">
+            {measurementDate}
+          </span>
+        ) : (
+          <span className="text-xs italic text-gray-400 dark:text-gray-500">
+            Start time unavailable
+          </span>
+        )}
+      </div>
+    ) : null;
 
   useEffect(() => {
     setActivePlotRef(plotRef);
@@ -538,7 +563,7 @@ const PlotWrapper: React.FC<Props> = ({
           fpath: plotConfig.fpath,
           relayout_data: relayoutData,
           applied_filters: appliedFilters,
-          measurement_info: measurementInfo,
+          measurement_info: exportMeasurementInfo(),
           title: plotTitle,
         }
       : null,
@@ -613,7 +638,7 @@ const PlotWrapper: React.FC<Props> = ({
           fpath: plotConfig.fpath,
           relayout_data: relayoutData,
           applied_filters: appliedFilters,
-          measurement_info: measurementInfo,
+          measurement_info: exportMeasurementInfo(),
         },
         {
           headers: { "Content-Type": "application/json" },
@@ -3875,7 +3900,7 @@ const PlotWrapper: React.FC<Props> = ({
           <div className="plot-content" style={{ height: "calc(100% - 52px)" }}>
             <div className="flex h-full w-full relative">
               <div
-                className={`p-2 ${dateBadge ? "pb-7" : "pb-0"} h-full relative overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
+                className={`p-2 ${showDate ? "pb-7" : "pb-0"} h-full relative overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
                 style={{
                   width: showColorHistogram
                     ? `calc(${isLineCutActive ? "50%" : "100%"} - 6rem)`
@@ -4091,7 +4116,7 @@ const PlotWrapper: React.FC<Props> = ({
         <div className="plot-content flex">
           {/* Clipped so a plot not yet resized cannot spill under the histogram. */}
           <div
-            className={`p-2 ${dateBadge ? "pb-7" : "pb-0"} relative min-w-0 flex-1 overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
+            className={`p-2 ${showDate ? "pb-7" : "pb-0"} relative min-w-0 flex-1 overflow-hidden ${isSquareMode ? "square-mode" : ""}`}
           >
             <div
               className="plot-status-badge absolute top-3 left-3 z-20 inline-flex items-center rounded-full border border-gray-200 bg-white/90 p-1 shadow-sm dark:bg-gray-800/90"
