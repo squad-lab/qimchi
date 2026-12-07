@@ -5,7 +5,7 @@ export interface Highlight {
 
 /** Short highlights keyed by release. */
 export const RELEASE_HIGHLIGHTS: Record<string, Highlight[]> = {
-  "0.7.3": [
+  "0.7.4": [
     { title: "Shared panels", body: "Filters and Appearance follow the selected plot." },
     {
       title: "New filters",

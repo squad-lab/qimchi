@@ -1,4 +1,4 @@
-# <img src="./frontend/public/qimchi-logo.png" alt="Qimchi Logo" width="25" style="vertical-align: middle;"/> Qimchi v0.7.3
+# <img src="./frontend/public/qimchi-logo.png" alt="Qimchi Logo" width="25" style="vertical-align: middle;"/> Qimchi v0.7.4
 
 [![Website](https://img.shields.io/badge/website-qimchi.squad--lab.org-8cc63e)](https://qimchi.squad-lab.org)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23537382.svg)](https://doi.org/10.5281/zenodo.23537382)
@@ -12,24 +12,35 @@ This repository contains a unified FastAPI application that serves a React-based
 >
 > 🖥️ **Desktop app:** a self-contained build of Qimchi that runs in its own window, with no separate Git, Python or Node installation required. Installers for Windows (`.exe`), Linux (`.AppImage`) and macOS (`.dmg`) are available on the [Releases page](https://gitlab.com/squad-lab/qimchi/-/releases). The app checks for updates on startup and can install them with one click.
 
-## What's new in 0.7.3
+## What's new in 0.7.*
 
-- **Enhanced QCoDeS support:** repeated and noisy sweeps retain useful axes, stepped ramps can be plotted directly, and database and date folders support Explorer marks and downloads.
-- **Grouped datasets:** NetCDF, HDF5 and Zarr DataTrees open as groups with inherited metadata, separate notes and library marks, and group-level downloads.
-- **Composer:** combine multiple X, Y and Z fields, drag fields between axes, and plot independent coordinates as values.
-- **Plot setups:** save plot variables and settings to the library or a file, then apply them to other measurements.
-- **Basket selection:** use checkboxes, Shift+Click or the keyboard. A nonempty Basket always keeps one measurement selected, and Alt+UpArrow or Alt+DownArrow cycles a single dataset through the Explorer.
-- **Plot titles and exports:** titles identify measurements; QCoDeS image filenames include run numbers.
-- **Faster interaction:** plotting no longer waits behind downloads, exports or live-registry checks, and hover labels retain enough precision to distinguish nearby values.
+- **Broader dataset support:** Open QCoDeS databases, Elicit measurements and NetCDF, HDF5 and Zarr DataTrees. Repeated and noisy QCoDeS sweeps show useful axes.
+- **Library:** Mark measurements with a heart, move them to Trash and organize them with colored tags, individually or in bulk. Filter the Explorer by tag.
+- **Composer and plot setups:** Save a plot's variables, filters, sliders and appearance to reuse with other measurements.
+- **Filters:** Use FFT, Butterworth, Sobel Edges, Find Lines, Line Direction and normalization by magnitude or z-score. Save filter stacks as presets and choose which filters appear in the menu.
+- **Reductions:** Show the mean or standard deviation across a slider dimension.
+- **Heat map color histogram:** Drag the handles to set the color range, clip outliers and lock the range while data changes.
+- **LineCuts:** Take interactive cuts through heatmaps, follow a live measurement's frontier and place markers that snap to data points.
+- **Comparing and recovering plots:** Pin a plot so Next and Previous update only unpinned plots. Reopen closed plots with Ctrl+Z, and restore the Basket and plots after reloading the window.
+- **Measurement details:** Plot titles show more measurement information, each plot shows measurement start time, and Qanary parameters can be pinned for comparison.
+- **Speed and reliability:** Plotting takes priority over downloads or exports. Live heatmaps and export workers use less memory, and AppImage builds & testing are now expanded to Ubuntu, Debian, Fedora and Arch.
+- **Bug reports and citations:** Save a log bundle from Settings when reporting a bug. Each stable release is archived on Zenodo with its own DOI.
+- **Getting started:** Follow a walkthrough with demo measurements, search Help and Settings, review What's New after an update, and adjust dark mode and interface zoom.
 
-Everything in this release is listed in the [changelog](CHANGELOG.md#v073---2026-12-05).
+See the changelog for each 0.7 release:
+
+- [0.7.4](CHANGELOG.md#v074---2026-12-07)
+- [0.7.3](CHANGELOG.md#v073---2026-12-05)
+- [0.7.2](CHANGELOG.md#v072---2026-10-21)
+- [0.7.1](CHANGELOG.md#v071---2026-10-17)
+- [0.7.0](CHANGELOG.md#v070---2026-10-01)
 
 ---
 
 ## Table of Contents
 
-- [ Qimchi v0.7.3](#-qimchi-v073)
-  - [What's new in 0.7.3](#whats-new-in-073)
+- [ Qimchi v0.7.4](#-qimchi-v074)
+  - [What's new in 0.7.\*](#whats-new-in-07)
   - [Table of Contents](#table-of-contents)
   - [Installation](#installation)
     - [Windows](#windows)
@@ -525,7 +536,7 @@ Please cite Qimchi when using it in your work:
   author       = {Shivottam, Jyotirmaya and Anupam, Spandan and Mourik, Vincent},
   title        = {Qimchi: Live plotting for quantum measurements},
   year         = {2026},
-  note         = {Version 0.7.3, software},
+  note         = {Version 0.7.4, software},
   publisher    = {Zenodo},
   doi          = {10.5281/zenodo.23537382},
   url          = {https://doi.org/10.5281/zenodo.23537382}
