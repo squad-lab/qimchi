@@ -15,6 +15,7 @@ export async function mockLiveHeatmapApi(page: Page) {
     filteredFrame: "later" as Frame,
     plotDelayMs: 0,
     isLive: true,
+    measuredAt: "2026-09-16T09:00:05" as string | null,
     notesRequests: [] as Record<string, unknown>[],
     transformRequests: [] as {
       filters_order: string[];
@@ -50,7 +51,7 @@ export async function mockLiveHeatmapApi(page: Page) {
     } else if (path === "/load-attrs/") {
       await route.fulfill({
         json: {
-          Timestamp: "2026-09-16T09:00:05",
+          ...(state.measuredAt ? { Timestamp: state.measuredAt } : {}),
           independents: ["frequency", "voltage"],
           dependents: ["current"],
         },
@@ -65,11 +66,21 @@ export async function mockLiveHeatmapApi(page: Page) {
       const heatmap = body.plotType === "HeatMap";
       const frame = body.filters_order?.length ? state.filteredFrame : state.frame;
       if (state.plotDelayMs) await new Promise((resolve) => setTimeout(resolve, state.plotDelayMs));
-      const plotJson = heatmap
+      const figure: { data: unknown[]; layout: { meta?: object } } = heatmap
         ? body.swap_xy
           ? liveHeatmap.earlySwapped
           : liveHeatmap[frame]
         : { data: [{ type: "scatter", mode: "lines", x: [0, 1], y: [1, 2] }], layout: {} };
+      // The backend puts the measurement's start time in every figure.
+      const plotJson = state.measuredAt
+        ? {
+            ...figure,
+            layout: {
+              ...figure.layout,
+              meta: { ...figure.layout.meta, qimchi_measured_at: state.measuredAt },
+            },
+          }
+        : figure;
       await route.fulfill({
         json: {
           success: true,

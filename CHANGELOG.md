@@ -1,5 +1,9 @@
 ## Qimchi Changelog
 
+### v0.7.4 - 2026-12-07
+
+- [Fix] Plots keep their start time after the source measurement leaves the Basket. Next and Previous no longer change the plot height. Quantify start times are read from their TUIDs, and plots show "Start time unavailable" when no start time was recorded.
+
 ### v0.7.3 - 2026-12-05
 
 - [Feature] Plot titles identify QCoDeS runs by number and name, Quantify datasets by name and TUID, and files by name and folder. Source details appear below the title, LineCuts name their axes, and long names are shortened in the middle.

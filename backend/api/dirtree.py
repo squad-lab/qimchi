@@ -39,6 +39,7 @@ from .data_loader import (
 from .diagnostics import register_gauge
 from .elicit import display_name, gate_parameters, is_elicit, summary_attrs
 from .elicit import metadata_sections as elicit_metadata_sections
+from .figures import measurement_start
 from .json_utils import sanitize_for_json
 from .logger import logger
 
@@ -1351,6 +1352,10 @@ def build_attrs_payload(data: xr.Dataset) -> Dict:
             attr_json[key] = value
     if "duration" in elicit_summary:
         attr_json["duration"] = elicit_summary["duration"]
+    if attr_json.get("Timestamp") == "N/A" and metadata.get("tuid"):
+        start = measurement_start(metadata)
+        if start is not None:
+            attr_json["Timestamp"] = start
     if metadata.get("guid") and "qimchi_qcodes_records" in metadata:
         attr_json["records"] = metadata["qimchi_qcodes_records"]
 

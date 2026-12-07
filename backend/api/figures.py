@@ -17,7 +17,7 @@ from plotly.express.colors import named_colorscales
 from xarray import Dataset
 
 # Local imports
-from .elicit import display_name
+from .elicit import display_name, is_elicit
 from .logger import logger
 from .units import (
     axes_layout_meta,
@@ -120,6 +120,49 @@ def _source_title(meta: dict) -> tuple[str, str]:
         source = Path(path)
         return source.name, source.parent.name
     return "", ""
+
+
+MEASURED_AT_META_KEY = "qimchi_measured_at"
+
+
+# Quantify's TUID starts with the run's local start time: 20260902-172313-694-c1732f.
+_QUANTIFY_TUID_RE = re.compile(
+    r"^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-\d{3}-[0-9a-f]{6}"
+)
+
+
+def measurement_start(meta: dict) -> str | float | None:
+    """
+    Find the measurement's start time in its attributes, or return None.
+
+    Qanary records it as ``Timestamp``, QCoDeS as ``run_timestamp`` and Elicit
+    as ``date``. Quantify encodes it at the start of the TUID. Text values are
+    returned unchanged; Unix timestamps remain numeric.
+
+    """
+    candidates = [meta.get("Timestamp"), meta.get("run_timestamp")]
+    if is_elicit(meta) and isinstance(meta.get("date"), str):
+        candidates.append(meta["date"].rsplit(".", 1)[0])
+    for value in candidates:
+        if isinstance(value, np.generic):
+            value = value.item()
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if np.isfinite(value) and value > 0:
+                return value
+        elif isinstance(value, str) and value.strip() not in ("", "N/A"):
+            return value.strip()
+    tuid = meta.get("tuid")
+    match = _QUANTIFY_TUID_RE.match(tuid) if isinstance(tuid, str) else None
+    if match:
+        y, mo, d, h, mi, s = match.groups()
+        return f"{y}-{mo}-{d} {h}:{mi}:{s}"
+    return None
+
+
+def measured_at_meta(meta: dict) -> dict:
+    """Return Plotly metadata containing the measurement start time."""
+    start = measurement_start(meta)
+    return {} if start is None else {MEASURED_AT_META_KEY: start}
 
 
 def plot_title_layout(meta: dict, fallback: str, note: str = "") -> dict:
@@ -634,6 +677,7 @@ class Line(QimchiFigure):
             "paper_bgcolor": "rgba(0,0,0,0)",
             "plot_bgcolor": "rgba(0,0,0,0)",
             "meta": {
+                **measured_at_meta(self.meta),
                 **unit_layout_meta(x=x_definition, y=y_definition),
                 **axes_layout_meta(
                     x={
@@ -908,6 +952,7 @@ class HeatMap(QimchiFigure):
             },
             "annotations": [colorbar_title_annotation(self.z_title)],
             "meta": {
+                **measured_at_meta(self.meta),
                 **unit_layout_meta(x=x_definition, y=y_definition, z=z_definition),
                 **axes_layout_meta(
                     x={

@@ -19,17 +19,21 @@ describe("compareReleases", () => {
 
 describe("shouldShowHighlights", () => {
   it("shows unseen highlights after an upgrade", () => {
-    expect(shouldShowHighlights("0.7.3", "", true)).toBe(true);
-    expect(shouldShowHighlights("0.7.3-rc.3", "0.7.2", true)).toBe(true);
-    expect(shouldShowHighlights("0.7.3", "0.7.3", true)).toBe(false);
+    expect(shouldShowHighlights("0.7.4", "", true)).toBe(true);
+    expect(shouldShowHighlights("0.7.4-rc.1", "0.7.2", true)).toBe(true);
+    expect(shouldShowHighlights("0.7.4", "0.7.4", true)).toBe(false);
+  });
+
+  it("shows the 0.7.4 highlights to users who already saw those of 0.7.3", () => {
+    expect(shouldShowHighlights("0.7.4", "0.7.3", true)).toBe(true);
   });
 
   it("does not interrupt the first-launch walkthrough", () => {
-    expect(shouldShowHighlights("0.7.3", "", false)).toBe(false);
+    expect(shouldShowHighlights("0.7.4", "", false)).toBe(false);
   });
 
   it("shows nothing when highlights are unavailable or the version is older", () => {
-    expect(shouldShowHighlights("0.7.4", "0.7.3", true)).toBe(false);
-    expect(shouldShowHighlights("0.7.3", "0.8.0", true)).toBe(false);
+    expect(shouldShowHighlights("0.7.5", "0.7.4", true)).toBe(false);
+    expect(shouldShowHighlights("0.7.4", "0.8.0", true)).toBe(false);
   });
 });

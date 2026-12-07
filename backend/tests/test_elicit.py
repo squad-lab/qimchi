@@ -200,6 +200,13 @@ class TestExplorer:
         assert title["text"] == "pinch off $x"
         assert title["subtitle"]["text"] == elicit_file.name
 
+    def test_the_plot_carries_the_save_date(self, elicit_file):
+        attrs = _load(elicit_file).attrs
+
+        assert figures.measured_at_meta(attrs) == {
+            "qimchi_measured_at": "2026-11-09 16:17:24"
+        }
+
 
 class TestMetadata:
     def test_the_summary_shows_the_save_date_and_duration(self, elicit_file):

@@ -41,6 +41,7 @@ from .db_models import (
     Tag,
     _utcnow,
 )
+from .figures import measurement_start
 from .logger import logger
 from .shared import file_keys
 from .shared.db import require_db, session_scope
@@ -384,6 +385,12 @@ def _read_cached_attrs(path: str) -> dict | None:
         # Rebuild cached payloads that lack the current dimension fields.
         if not isinstance(cached, dict) or "unlabelled_dimensions" not in cached:
             return None
+        # Rebuild Quantify entries cached before Qimchi read the start time from the TUID.
+        if cached.get("Timestamp") in (None, "N/A") and isinstance(
+            cached.get("tuid"), str
+        ):
+            if measurement_start({"tuid": cached["tuid"]}) is not None:
+                return None
         return cached
 
 
